@@ -22,7 +22,8 @@ static MiniosStatus validate_spec(const ProcessSpec *spec)
     if (!pcb_name_is_valid(spec->name))
         return MINIOS_ERR_INVALID;
     if (spec->burst_time < PCB_MIN_BURST || spec->burst_time > PCB_MAX_BURST ||
-        spec->priority < PCB_MIN_PRIORITY || spec->priority > PCB_MAX_PRIORITY)
+        spec->priority < PCB_MIN_PRIORITY || spec->priority > PCB_MAX_PRIORITY ||
+        spec->arrival_time > PCB_MAX_ARRIVAL)
         return MINIOS_ERR_RANGE;
     return MINIOS_OK;
 }
@@ -46,7 +47,7 @@ static void remove_entry(ProcessTable *table, size_t index)
 }
 
 MiniosStatus process_create(ProcessTable *table, const ProcessSpec *spec,
-                            uint64_t now, PCB **out)
+                            PCB **out)
 {
     MiniosStatus status = validate_spec(spec);
     if (status != MINIOS_OK)
@@ -70,7 +71,7 @@ MiniosStatus process_create(ProcessTable *table, const ProcessSpec *spec,
     strcpy(pcb->name, spec->name); /* length checked by validate_spec() */
     pcb->state = PROCESS_NEW;
     pcb->priority = spec->priority;
-    pcb->arrival_time = now;
+    pcb->arrival_time = spec->arrival_time;
     pcb->burst_time = spec->burst_time;
     pcb->remaining_time = spec->burst_time;
     pcb->exit_reason = EXIT_REASON_NONE;

@@ -203,8 +203,8 @@ static void test_process_commands(void)
     CHECK(contains("No processes."));
     CHECK(contains("Process 101 (Calc) created: READY."));
     CHECK(contains("cannot execute processes yet"));
-    CHECK(contains("101         Calc          READY              2        5          5\n"));
-    CHECK(contains("102         Editor        READY              5        3          3\n"));
+    CHECK(contains("101         Calc          READY              2        0        5          5\n"));
+    CHECK(contains("102         Editor        READY              5        0        3          3\n"));
     CHECK(contains("Name:       Editor\nState:      READY\n"));
     CHECK(contains("Process 101 terminated.\n"));
     CHECK(contains("process 101 has already terminated"));
@@ -215,14 +215,16 @@ static void test_process_commands(void)
 static void test_process_command_errors(void)
 {
     CHECK(run_line("run") == MINIOS_ERR_INVALID);
-    CHECK(contains("missing arguments") && contains("Usage: run <name> <burst> [priority]"));
+    CHECK(contains("missing arguments") && contains("Usage: run <name> <burst> [priority] [arrival]"));
     CHECK(run_line("run a") == MINIOS_ERR_INVALID);
-    CHECK(run_line("run a 1 1 1") == MINIOS_ERR_INVALID);
+    CHECK(run_line("run a 1 1 1 1") == MINIOS_ERR_INVALID);
     CHECK(run_line("run a 0") == MINIOS_ERR_RANGE);
     CHECK(contains("burst must be"));
     CHECK(run_line("run a five") == MINIOS_ERR_INVALID);
     CHECK(run_line("run a 5 11") == MINIOS_ERR_RANGE);
     CHECK(contains("priority must be"));
+    CHECK(run_line("run a 5 1 -1") == MINIOS_ERR_RANGE);
+    CHECK(contains("arrival must be"));
     CHECK(run_line("run a/b 5") == MINIOS_ERR_INVALID);
     CHECK(contains("a name needs"));
     CHECK(run_line("run \"\" 5") == MINIOS_ERR_INVALID);
@@ -234,6 +236,45 @@ static void test_process_command_errors(void)
     CHECK(run_line("kill 101") == MINIOS_ERR_UNKNOWN);
     CHECK(run_line("process 101") == MINIOS_ERR_UNKNOWN);
     CHECK(contains("no process with PID 101"));
+}
+
+static void test_schedule_command(void)
+{
+    CHECK(run_script("run A 5 2 0\nrun B 3 1 1\nrun Gone 9\nkill 103\n"
+                     "schedule rr 2\nps\n") == MINIOS_OK);
+    CHECK(contains("Algorithm: Round Robin (quantum 2)\n"));
+    CHECK(contains("0      2      4      6      7      8\n"
+                   "| P101 | P102 | P101 | P102 | P101 |\n"));
+    CHECK(!contains("P103")); /* terminated processes are not scheduled */
+    CHECK(contains("P101        0      5           8           8        3         0  A\n"));
+    CHECK(contains("P102        1      3           7           6        3         1  B\n"));
+    CHECK(contains("Average waiting time:    3.00 ticks\n"));
+    CHECK(contains("Average turnaround time: 7.00 ticks\n"));
+    CHECK(contains("Average response time:   0.50 ticks\n"));
+    CHECK(contains("CPU utilization:         100.00% (busy 8 of 8 ticks)\n"));
+    CHECK(contains("Throughput:              0.2500 processes per tick\n"));
+    CHECK(contains("Context switches:        4\n"));
+    /* The real processes are untouched. */
+    CHECK(contains("101         A             READY              2        0        5          5\n"));
+
+    CHECK(run_script("run A 5 2 0\nrun B 3 1 1\nschedule compare 2\n") == MINIOS_OK);
+    CHECK(contains("First Come First Serve        2.00        6.00      2.00         1\n"));
+    CHECK(contains("Round Robin (quantum 2)       3.00        7.00      0.50         4\n"));
+    CHECK(contains("Priority (preemptive)         1.50        5.50      0.00         2\n"));
+}
+
+static void test_schedule_command_errors(void)
+{
+    CHECK(run_line("schedule") == MINIOS_ERR_INVALID);
+    CHECK(run_line("schedule fcfs") == MINIOS_ERR_INVALID);
+    CHECK(contains("no processes to schedule"));
+    CHECK(run_line("schedule lottery") == MINIOS_ERR_UNKNOWN);
+    CHECK(contains("fcfs, sjf, rr, priority, priority-p or compare"));
+    CHECK(run_line("schedule fcfs 2") == MINIOS_ERR_INVALID);
+    CHECK(contains("does not use a quantum"));
+    CHECK(run_line("schedule rr 0") == MINIOS_ERR_RANGE);
+    CHECK(run_line("schedule rr x") == MINIOS_ERR_INVALID);
+    CHECK(contains("quantum must be"));
 }
 
 int main(int argc, char **argv)
@@ -250,6 +291,8 @@ int main(int argc, char **argv)
     test_session_bad_input();
     test_process_commands();
     test_process_command_errors();
+    test_schedule_command();
+    test_schedule_command_errors();
 
     remove(in_path);
     remove(out_path);

@@ -31,6 +31,7 @@ typedef struct ProcessSpec {
     const char *name; /* copied */
     int burst_time;
     int priority;
+    uint64_t arrival_time;
 } ProcessSpec;
 
 void process_table_init(ProcessTable *table);
@@ -39,15 +40,15 @@ void process_table_init(ProcessTable *table);
 void process_table_destroy(ProcessTable *table);
 
 /*
- * Create a process in state NEW, arriving at tick `now`. *out points to a PCB
- * owned by the table; it stays valid until the record is discarded.
+ * Create a process in state NEW. *out points to a PCB owned by the table; it
+ * stays valid until the record is discarded.
  *
- * Errors: INVALID (name), RANGE (burst or priority), LIMIT (table full of
- * active processes, or PIDs used up), NO_MEMORY. The table is unchanged on
- * error.
+ * Errors: INVALID (name), RANGE (burst, priority or arrival), LIMIT (table
+ * full of active processes, or PIDs used up), NO_MEMORY. The table is
+ * unchanged on error.
  */
 MiniosStatus process_create(ProcessTable *table, const ProcessSpec *spec,
-                            uint64_t now, PCB **out);
+                            PCB **out);
 
 /* Find by PID, terminated records included; NULL if there is none. */
 PCB *process_find(const ProcessTable *table, int pid);

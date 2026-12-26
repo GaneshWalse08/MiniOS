@@ -6,17 +6,7 @@
 
 #include "common/utils.h"
 #include "process/process.h"
-
-/* Parse a numeric argument, reporting a problem under the given label. */
-static MiniosStatus parse_number(Shell *shell, const char *label, const char *text,
-                                 int min, int max, int *out)
-{
-    MiniosStatus status = util_parse_int(text, min, max, out);
-    if (status != MINIOS_OK)
-        fprintf(shell->out, "Error: %s must be a whole number from %d to %d.\n",
-                label, min, max);
-    return status;
-}
+#include "shell/arguments.h"
 
 static MiniosStatus parse_pid(Shell *shell, const char *text, int *pid)
 {
@@ -33,15 +23,20 @@ static void report_unknown_pid(Shell *shell, int pid)
 
 MiniosStatus cmd_run(Shell *shell, int argc, char *const argv[])
 {
-    ProcessSpec spec = { argv[1], 0, PCB_DEFAULT_PRIORITY };
+    ProcessSpec spec = { argv[1], 0, PCB_DEFAULT_PRIORITY, 0 };
+    int arrival = 0;
 
-    MiniosStatus status = parse_number(shell, "burst", argv[2], PCB_MIN_BURST,
-                                       PCB_MAX_BURST, &spec.burst_time);
-    if (status == MINIOS_OK && argc == 4)
-        status = parse_number(shell, "priority", argv[3], PCB_MIN_PRIORITY,
-                              PCB_MAX_PRIORITY, &spec.priority);
+    MiniosStatus status = argument_parse_number(shell, "burst", argv[2], PCB_MIN_BURST,
+                                                PCB_MAX_BURST, &spec.burst_time);
+    if (status == MINIOS_OK && argc >= 4)
+        status = argument_parse_number(shell, "priority", argv[3], PCB_MIN_PRIORITY,
+                                       PCB_MAX_PRIORITY, &spec.priority);
+    if (status == MINIOS_OK && argc == 5)
+        status = argument_parse_number(shell, "arrival", argv[4], 0,
+                                       PCB_MAX_ARRIVAL, &arrival);
     if (status != MINIOS_OK)
         return status;
+    spec.arrival_time = (uint64_t)arrival;
 
     PCB *pcb = NULL;
     status = kernel_spawn(shell->kernel, &spec, &pcb);
@@ -49,8 +44,8 @@ MiniosStatus cmd_run(Shell *shell, int argc, char *const argv[])
     case MINIOS_OK:
         fprintf(shell->out, "Process %d (%s) created: %s.\n", pcb->pid, pcb->name,
                 pcb_state_name(pcb->state));
-        fputs("It will stay in this state: MiniOS cannot execute processes yet.\n",
-              shell->out);
+        fputs("It will stay in this state: MiniOS cannot execute processes yet.\n"
+              "Use 'schedule' to simulate how it would be scheduled.\n", shell->out);
         break;
     case MINIOS_ERR_INVALID:
         fprintf(shell->out, "Error: a name needs 1 to %d letters, digits, '_', '-' "
@@ -86,13 +81,13 @@ MiniosStatus cmd_ps(Shell *shell, int argc, char *const argv[])
             width = length;
     }
 
-    fprintf(shell->out, "%-10s  %-*s  %-10s  %8s  %7s  %9s\n", "PID", width, "NAME",
-            "STATE", "PRIORITY", "BURST", "REMAINING");
+    fprintf(shell->out, "%-10s  %-*s  %-10s  %8s  %7s  %7s  %9s\n", "PID", width,
+            "NAME", "STATE", "PRIORITY", "ARRIVAL", "BURST", "REMAINING");
     for (size_t i = 0; i < table->count; i++) {
         const PCB *pcb = table->entries[i];
-        fprintf(shell->out, "%-10d  %-*s  %-10s  %8d  %7d  %9d\n", pcb->pid, width,
-                pcb->name, pcb_state_name(pcb->state), pcb->priority,
-                pcb->burst_time, pcb->remaining_time);
+        fprintf(shell->out, "%-10d  %-*s  %-10s  %8d  %7" PRIu64 "  %7d  %9d\n",
+                pcb->pid, width, pcb->name, pcb_state_name(pcb->state),
+                pcb->priority, pcb->arrival_time, pcb->burst_time, pcb->remaining_time);
     }
     return MINIOS_OK;
 }

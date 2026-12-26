@@ -7,6 +7,7 @@
 #include "common/utils.h"
 #include "process/process.h"
 #include "shell/process_commands.h"
+#include "shell/schedule_commands.h"
 
 static MiniosStatus cmd_help(Shell *shell, int argc, char *const argv[]);
 static MiniosStatus cmd_version(Shell *shell, int argc, char *const argv[]);
@@ -21,10 +22,11 @@ static const CommandSpec command_table[] = {
     { "version", "version",         "Display version information",         0, 0, cmd_version },
     { "status",  "status",          "Display system status",               0, 0, cmd_status },
     { "history", "history [count]", "Display recent commands",             0, 1, cmd_history },
-    { "run",     "run <name> <burst> [priority]", "Create a process",        2, 3, cmd_run },
+    { "run",     "run <name> <burst> [priority] [arrival]", "Create a process", 2, 4, cmd_run },
     { "ps",      "ps",              "List processes",                      0, 0, cmd_ps },
     { "process", "process <pid>",   "Display one process in detail",       1, 1, cmd_process },
     { "kill",    "kill <pid>",      "Terminate a process",                 1, 1, cmd_kill },
+    { "schedule", "schedule <algorithm> [quantum]", "Simulate CPU scheduling", 1, 2, cmd_schedule },
     { "clear",   "clear",           "Clear the screen",                    0, 0, cmd_clear },
     { "exit",    "exit",            "Shut down MiniOS",                    0, 0, cmd_exit },
 };
@@ -54,7 +56,7 @@ static MiniosStatus cmd_help(Shell *shell, int argc, char *const argv[])
 
     fputs("Available Commands:\n", shell->out);
     for (size_t i = 0; i < command_count; i++)
-        fprintf(shell->out, "  %-30s %s\n", command_table[i].usage,
+        fprintf(shell->out, "  %-40s %s\n", command_table[i].usage,
                 command_table[i].summary);
     return MINIOS_OK;
 }

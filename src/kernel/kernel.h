@@ -10,6 +10,7 @@
 
 #include "common/status.h"
 #include "process/process.h"
+#include "scheduler/scheduler.h"
 
 typedef struct Kernel {
     /* Simulated time. One executed instruction will take one tick; MiniOS
@@ -25,8 +26,8 @@ void kernel_init(Kernel *kernel);
 void kernel_destroy(Kernel *kernel);
 
 /*
- * Create a process arriving now and admit it: NEW -> READY.
- * Errors are those of process_create().
+ * Create a process and admit it: NEW -> READY. Its arrival time matters only to
+ * scheduling simulations. Errors are those of process_create().
  */
 MiniosStatus kernel_spawn(Kernel *kernel, const ProcessSpec *spec, PCB **out);
 
@@ -35,5 +36,12 @@ MiniosStatus kernel_spawn(Kernel *kernel, const ProcessSpec *spec, PCB **out);
  * Errors: UNKNOWN (no such PID), STATE (already terminated).
  */
 MiniosStatus kernel_kill(Kernel *kernel, int pid);
+
+/*
+ * Simulate scheduling all processes that have not terminated. Works on copies:
+ * no process and no kernel state changes. Errors are those of scheduler_run().
+ */
+MiniosStatus kernel_simulate_schedule(const Kernel *kernel, const SchedPolicy *policy,
+                                      int quantum, SchedResult *out);
 
 #endif

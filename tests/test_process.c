@@ -5,7 +5,7 @@
 #include "kernel/kernel.h"
 #include "process/process.h"
 
-static const ProcessSpec basic = { "calc", 5, 2 };
+static const ProcessSpec basic = { "calc", 5, 2, 7 };
 
 static void test_transitions(void)
 {
@@ -46,13 +46,13 @@ static void test_create(void)
     PCB *a = NULL;
     PCB *b = NULL;
 
-    CHECK(process_create(&table, &basic, 7, &a) == MINIOS_OK);
-    CHECK(process_create(&table, &basic, 9, &b) == MINIOS_OK); /* same name is fine */
+    CHECK(process_create(&table, &basic, &a) == MINIOS_OK);
+    CHECK(process_create(&table, &basic, &b) == MINIOS_OK); /* same name is fine */
     CHECK(a->pid == PROCESS_FIRST_PID && b->pid == PROCESS_FIRST_PID + 1);
     CHECK_STR(a->name, "calc");
     CHECK(a->state == PROCESS_NEW);
     CHECK(a->priority == 2 && a->burst_time == 5 && a->remaining_time == 5);
-    CHECK(a->arrival_time == 7 && b->arrival_time == 9);
+    CHECK(a->arrival_time == 7);
     CHECK(a->exit_reason == EXIT_REASON_NONE);
     CHECK(process_find(&table, a->pid) == a);
     CHECK(process_find(&table, b->pid) == b);
@@ -69,25 +69,26 @@ static void test_create_rejected(void)
         ProcessSpec spec;
         MiniosStatus expected;
     } cases[] = {
-        { { "", 5, 2 }, MINIOS_ERR_INVALID },
-        { { "a/b", 5, 2 }, MINIOS_ERR_INVALID },
-        { { "a", 0, 2 }, MINIOS_ERR_RANGE },
-        { { "a", -1, 2 }, MINIOS_ERR_RANGE },
-        { { "a", PCB_MAX_BURST + 1, 2 }, MINIOS_ERR_RANGE },
-        { { "a", 5, 0 }, MINIOS_ERR_RANGE },
-        { { "a", 5, PCB_MAX_PRIORITY + 1 }, MINIOS_ERR_RANGE },
+        { { "", 5, 2, 0 }, MINIOS_ERR_INVALID },
+        { { "a/b", 5, 2, 0 }, MINIOS_ERR_INVALID },
+        { { "a", 0, 2, 0 }, MINIOS_ERR_RANGE },
+        { { "a", -1, 2, 0 }, MINIOS_ERR_RANGE },
+        { { "a", PCB_MAX_BURST + 1, 2, 0 }, MINIOS_ERR_RANGE },
+        { { "a", 5, 0, 0 }, MINIOS_ERR_RANGE },
+        { { "a", 5, PCB_MAX_PRIORITY + 1, 0 }, MINIOS_ERR_RANGE },
+        { { "a", 5, 2, PCB_MAX_ARRIVAL + 1 }, MINIOS_ERR_RANGE },
     };
     ProcessTable table;
     process_table_init(&table);
     PCB *pcb = NULL;
     for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++)
-        CHECK(process_create(&table, &cases[i].spec, 0, &pcb) == cases[i].expected);
+        CHECK(process_create(&table, &cases[i].spec, &pcb) == cases[i].expected);
     CHECK(pcb == NULL && table.count == 0);
     CHECK(table.next_pid == PROCESS_FIRST_PID); /* failures use no PID */
 
     table.next_pid = INT_MAX - 1;
-    CHECK(process_create(&table, &basic, 0, &pcb) == MINIOS_OK);
-    CHECK(process_create(&table, &basic, 0, &pcb) == MINIOS_ERR_LIMIT);
+    CHECK(process_create(&table, &basic, &pcb) == MINIOS_OK);
+    CHECK(process_create(&table, &basic, &pcb) == MINIOS_ERR_LIMIT);
     CHECK(table.count == 1);
     process_table_destroy(&table);
 }
@@ -98,18 +99,18 @@ static void test_full_table(void)
     process_table_init(&table);
     PCB *pcb = NULL;
     for (int i = 0; i < PROCESS_TABLE_SIZE; i++)
-        CHECK(process_create(&table, &basic, 0, &pcb) == MINIOS_OK);
+        CHECK(process_create(&table, &basic, &pcb) == MINIOS_OK);
     PCB *last = pcb;
 
     /* Every record is active, so nothing may be discarded. */
-    CHECK(process_create(&table, &basic, 0, &pcb) == MINIOS_ERR_LIMIT);
+    CHECK(process_create(&table, &basic, &pcb) == MINIOS_ERR_LIMIT);
     CHECK(table.count == PROCESS_TABLE_SIZE);
     CHECK(process_active_count(&table) == PROCESS_TABLE_SIZE);
 
     /* Of two terminated records, the lower PID makes room. */
     CHECK(process_terminate(process_find(&table, 120), EXIT_REASON_KILLED, 1) == MINIOS_OK);
     CHECK(process_terminate(process_find(&table, 110), EXIT_REASON_KILLED, 2) == MINIOS_OK);
-    CHECK(process_create(&table, &basic, 0, &pcb) == MINIOS_OK);
+    CHECK(process_create(&table, &basic, &pcb) == MINIOS_OK);
     CHECK(pcb->pid == PROCESS_FIRST_PID + PROCESS_TABLE_SIZE); /* 110 not reused */
     CHECK(process_find(&table, 110) == NULL);
     CHECK(process_find(&table, 120) != NULL);
@@ -128,7 +129,7 @@ static void test_kernel(void)
     PCB *pcb = NULL;
 
     CHECK(kernel_spawn(&kernel, &basic, &pcb) == MINIOS_OK);
-    CHECK(pcb->state == PROCESS_READY && pcb->arrival_time == 12);
+    CHECK(pcb->state == PROCESS_READY && pcb->arrival_time == 7);
 
     kernel.clock_ticks = 20;
     CHECK(kernel_kill(&kernel, 999) == MINIOS_ERR_UNKNOWN);

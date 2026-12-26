@@ -1,0 +1,11 @@
+run P1 5 2 0
+run P2 3 1 1
+run P3 8 3 2
+run P4 6 2 3
+schedule fcfs
+schedule sjf
+schedule rr 2
+schedule priority-p
+schedule compare 2
+ps
+exit

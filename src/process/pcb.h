@@ -2,8 +2,9 @@
  * Process Control Block: everything MiniOS knows about one process.
  *
  * A field is added in the phase whose code maintains it, so every value here
- * is real. Scheduling metrics, the saved CPU context and memory mappings will
- * join with the scheduler, CPU and memory modules.
+ * is real. The saved CPU context and memory mappings will join with the CPU and
+ * memory modules. Scheduling metrics live in SchedJob, not here, because each
+ * simulation of the same process produces different ones.
  */
 #ifndef MINIOS_PROCESS_PCB_H
 #define MINIOS_PROCESS_PCB_H
@@ -22,6 +23,8 @@
 
 #define PCB_MIN_BURST 1
 #define PCB_MAX_BURST 1000000
+
+#define PCB_MAX_ARRIVAL 1000000
 
 typedef enum ProcessState {
     PROCESS_NEW,       /* PCB exists but is not yet admitted */
@@ -42,7 +45,7 @@ typedef struct PCB {
     char name[PCB_MAX_NAME + 1]; /* label for the user; need not be unique */
     ProcessState state;          /* change only through pcb_set_state() */
     int priority;                /* smaller number = higher priority */
-    uint64_t arrival_time;       /* tick at which it was created */
+    uint64_t arrival_time;       /* tick at which scheduling first sees it */
     int burst_time;              /* declared CPU need, in ticks */
     int remaining_time;          /* part of burst_time not yet executed */
     ExitReason exit_reason;      /* why it terminated */
