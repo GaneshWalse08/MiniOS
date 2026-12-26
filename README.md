@@ -1,218 +1,233 @@
-# MiniOS: Shell-Based Operating System Simulator
+# MiniOS
 
-MiniOS is a terminal program, written in C11, that simulates how the parts of
-an operating system work together.
+**An operating system simulator in C: processes, CPU scheduling, interrupts,
+virtual memory and files, controlled from its own shell.**
 
-It is an ordinary userspace program. It is **not** a bootable operating system
-or a kernel: it does not control hardware or schedule real processes.
-Everything it manages is simulated in software.
+![Language: C11](https://img.shields.io/badge/language-C11-blue)
+![Platforms: Linux and Windows](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows-lightgrey)
+![Dependencies: none](https://img.shields.io/badge/dependencies-none-brightgreen)
+[![Licence: MIT](https://img.shields.io/badge/licence-MIT-green)](LICENSE)
 
-## Problem and objectives
+MiniOS runs small assembly programs on a simulated CPU. A kernel shares that CPU
+between them, handles their interrupts and gives each one its own virtual
+memory. You can pause after any instruction and look inside.
 
-Operating systems hide their internal work: choosing which process runs,
-translating addresses, handling interrupts. MiniOS makes those
-mechanisms visible and testable in a small, readable code base, controlled
-through its own shell.
+```
+MiniOS> run calculator.asm
+Process 101 (calculator.asm) created: READY, 11 instructions.
+Use 'execute' to run it.
+MiniOS> run io_wait.asm
+Process 102 (io_wait.asm) created: READY, 4 instructions.
+Use 'execute' to run it.
+MiniOS> run divide_by_zero.asm
+Process 103 (divide_by_zero.asm) created: READY, 5 instructions.
+Use 'execute' to run it.
+MiniOS> execute 3
+[P102] 1
+[P103] fault at line 4: division by zero
+[P102] 2
+[P102] program completed
+[P101] 120
+[P101] program completed
+
+Round Robin, quantum 3: 38 ticks (0 idle), clock now 38.
+Programs: 2 completed, 1 faulted, 0 unfinished.
+```
+
+Three programs share the CPU, three instructions at a time. One waits for I/O,
+one crashes without harming the others, and one calculates 5! = 120.
+
+> **MiniOS is a simulator, not a bootable kernel.** It is an ordinary program
+> that does not control hardware or schedule real processes.
+
+**Contents:** [Why](#why) · [Features](#features) · [Quick start](#quick-start) ·
+[Commands](#commands) · [How it works](#how-it-works) ·
+[Architecture](#architecture) · [Testing](#testing) ·
+[Limitations](#limitations) · [Documentation](#documentation)
+
+## Why
+
+Operating systems make thousands of decisions per second and hide all of them:
+which process runs next, which page leaves memory, what happens on an interrupt.
+MiniOS makes these decisions visible, repeatable and testable in a small code
+base that can be read from start to finish.
 
 ## Features
 
-- **Shell** with quoting, history, input limits and clear error messages
-- **Processes** with a PCB, enforced state transitions and a process table
-- **Scheduling**: FCFS, SJF, Round Robin and Priority (both kinds), with Gantt
-  charts, metrics and a comparison
-- **CPU** with 15 instructions, an assembler, context switches and five kinds of
-  simulated interrupt
-- **Virtual memory** with paging, page faults, FIFO and LRU replacement, and a
-  comparison with Optimal
-- **Files** that survive a restart
+| Area | What is implemented |
+|---|---|
+| **Processes** | Process control blocks, five enforced states, a process table, context switches |
+| **Scheduling** | FCFS, SJF, Round Robin, Priority (preemptive and not), Gantt charts, metrics |
+| **CPU** | 15 instructions, a two-pass assembler, a fetch-decode-execute cycle |
+| **Interrupts** | Timer, I/O, software, termination and page fault, all simulated |
+| **Memory** | Paging, address translation, demand loading, FIFO and LRU replacement, protection |
+| **Files** | Create, read, write, append and delete, kept across restarts |
+| **Shell** | 30 commands, quoting, history, strict input checks |
 
-Technologies: C11, GCC, Make, GDB, Valgrind and the GCC sanitizers. There are no
-third-party libraries.
+Written in C11 with the standard library and a thin layer of host system calls.
+Tools: GCC, Make, GDB, Valgrind and the GCC sanitizers.
 
-## Build and run
+## Quick start
 
-The main development environment is Linux, including Ubuntu on WSL2. Native
-Windows builds with MinGW are also supported.
-
-**Linux / WSL**
+**Linux or WSL**
 
 ```sh
-sudo apt install gcc make gdb valgrind   # gdb and valgrind are optional
-make
+sudo apt install git gcc make
+git clone https://github.com/GaneshWalse08/MiniOS.git
+cd MiniOS
 make run
 ```
 
-**Windows (MinGW, from PowerShell or cmd)**
+**Windows**, with [MinGW](https://sourceforge.net/projects/mingw/) in the `PATH`
 
 ```bat
-mingw32-make
+git clone https://github.com/GaneshWalse08/MiniOS.git
+cd MiniOS
 mingw32-make run
 ```
 
-On Windows, use `mingw32-make` wherever this file says `make`.
+Type `help` in MiniOS to see the commands. To watch a tour of every module
+instead of typing:
+
+```sh
+make demo DEMO=full_session
+```
 
 | Target | Purpose |
 |---|---|
 | `make` | Build the simulator |
-| `make run` | Start the shell |
-| `make demo` | Run the commands in `examples/basic_session.txt` |
-| `make demo DEMO=full_session` | A tour of all modules; other sessions are in `examples/` |
+| `make run` | Build it and start the shell |
+| `make demo DEMO=<name>` | Play a session from `examples/`, without `.txt` |
 | `make test` | Build and run all tests |
-| `make sanitize` | Run the tests with AddressSanitizer and UBSan (Linux) |
-| `make valgrind` | Run the tests under Valgrind (Linux) |
+| `make sanitize`, `make valgrind` | Run the tests with memory checkers (Linux) |
 | `make clean` | Delete `build/` |
 
-Add `MODE=release` for an optimised build. Output goes to
-`build/<platform>-<mode>/`, so different builds never mix.
+Add `MODE=release` for an optimised build. On Windows, type `mingw32-make`
+instead of `make`. Start MiniOS from the project directory, so that it finds
+`programs/`.
 
 ## Commands
 
+The most useful ones:
+
 | Command | Description |
 |---|---|
-| `help [command]` | List commands, or show the usage of one |
-| `version` | Show version information |
-| `status` | Show simulated time, process counts and successful commands |
-| `run <file.asm> [priority]` | Load a program from `programs/` as a process |
+| `run <file.asm>` | Load a program from `programs/` as a process |
+| `execute [quantum] [ticks]` | Run the loaded programs; `execute 2 1` runs a single tick |
+| `ps`, `registers`, `logs` | Inspect processes, the CPU and recent interrupts |
+| `schedule compare` | Compare all scheduling algorithms |
+| `memory`, `page-table <pid>` | Inspect physical and virtual memory |
+| `help <command>` | Explain one command |
+
+<details>
+<summary><b>All commands</b></summary>
+
+| Command | Description |
+|---|---|
+| **General** | |
+| `help [command]` | List commands, or explain one |
+| `version`, `status`, `stats` | Version, short status, detailed statistics |
+| `history [count]` | Recent command lines |
+| `clear`, `exit` | Clear the screen; shut down |
+| **Processes** | |
+| `run <file.asm> [priority]` | Load a program |
 | `run <name> <burst> [priority] [arrival]` | Create a scheduling exercise, which has no program |
-| `ps` | List all processes, including terminated ones |
+| `ps` | List processes, including terminated ones |
 | `process <pid>` | Show one process in detail |
 | `kill <pid>` | Terminate a process |
-| `execute [quantum] [ticks]` | Execute loaded programs under Round Robin |
-| `cpu` | Show CPU state, clock, context switches and interrupt counts |
-| `registers` | Show the CPU registers |
-| `logs [count]` | Show recent kernel events, such as interrupts |
-| `schedule <algorithm> [quantum]` | Simulate scheduling the exercises |
-| `schedule compare [quantum]` | Compare all algorithms on the same processes |
-| `memory` | Show memory use and page fault statistics |
+| **CPU** | |
+| `execute [quantum] [ticks]` | Run programs under Round Robin (default: quantum 2, 10000 ticks) |
+| `cpu`, `registers` | Show the CPU state and registers |
+| `logs [count]` | Show interrupts, dispatches and context switches |
+| **Scheduling** | |
+| `schedule <algorithm> [quantum]` | `fcfs`, `sjf`, `rr`, `priority` or `priority-p` (preemptive) |
+| `schedule compare [quantum]` | Compare all of them |
+| **Memory** | |
+| `memory` | Show use, fragmentation and page fault statistics |
 | `memory frames` | Show which page is in each frame |
-| `memory policy <fifo\|lru>` | Choose the page replacement policy |
+| `memory policy <fifo\|lru>` | Choose the replacement policy |
 | `memory config <bytes> <page size>` | Change the sizes while no process is active |
-| `allocate <pid> <bytes>` | Allocate virtual memory |
-| `deallocate <pid> <address>` | Free an allocation |
-| `page-table <pid>` | Show the page table of a process |
+| `allocate <pid> <bytes>`, `deallocate <pid> <address>` | Allocate and free virtual memory |
+| `page-table <pid>` | Show a page table |
 | `translate [pid] <address>` | Translate a virtual address |
 | `pagefault [pid] <address>` | Access an address, loading its page if missing |
-| `replacement <frames> <pages>` | Compare FIFO, LRU and Optimal on a list of pages |
-| `files` | List files |
-| `file <name>` | Show size, date and location of a file |
-| `create <name>` | Create an empty file |
-| `read <name>` | Show the contents of a file |
-| `write <name> [text]` | Replace the contents; asks for a line if there is no text |
-| `append <name> [text]` | Add a line |
-| `delete <name>` | Delete a file |
-| `stats` | Show statistics about processes, CPU, memory and files |
-| `history [count]` | Show up to 50 recent command lines |
-| `clear` | Clear the screen |
-| `exit` | Shut down MiniOS (end of input, Ctrl+D on Linux, also works) |
+| `replacement <frames> <pages>` | Compare FIFO, LRU and Optimal on a list such as `7,0,1` |
+| **Files** | |
+| `files`, `file <name>` | List files; show details of one |
+| `create`, `read`, `delete <name>` | Create, display or delete a file |
+| `write`, `append <name> [text]` | Replace the contents or add a line; asks for the text if it is missing |
 
-Command names are case-sensitive.
+Priorities go from 1 (highest) to 10. Quotes keep words together:
+`write notes.txt "two words"`.
 
-### Input rules
+</details>
 
-- Spaces and tabs separate words. Single or double quotes keep them together:
-  `"two words"`.
-- Inside double quotes, `\"` is a quote and `\\` is a backslash.
-- A line may have up to 1024 characters and 16 words. A line that is too long
-  is rejected whole; it is never shortened and run.
-- Lines containing control characters are rejected.
+## How it works
 
-Start MiniOS from the project directory, so that it finds `programs/`.
+### Programs and interrupts
 
-`run` arguments:
+Programs are text files in `programs/`:
 
-- `file.asm`: a file name in `programs/`, without a path.
-- `name`: 1 to 31 letters, digits, `_`, `-` or `.`. Names may repeat; PIDs do not.
-- `burst`: the CPU time the process declares it needs, 1 to 1000000 ticks.
-- `priority`: 1 to 10, where **1 is the highest**. The default is 5.
-- `arrival`: the tick at which `schedule` first sees the process, 0 to 1000000.
-  The default is 0.
-
-`schedule` algorithms: `fcfs`, `sjf`, `rr`, `priority` (non-preemptive) and
-`priority-p` (preemptive). Only `rr` and `compare` accept a quantum; the default
-is 2 ticks.
-
-`execute` uses a quantum of 2 and stops after 10000 ticks unless told otherwise.
-Stopping is only a pause: the next `execute` continues from the same instruction.
-`execute 2 1` therefore runs a single tick.
-
-### Example session
-
-```
-MiniOS> version
-MiniOS v1.0
-Operating System Simulator
-Written in C
-MiniOS> run sample_program.asm
-Process 101 (sample_program.asm) created: READY, 5 instructions.
-Use 'execute' to run it.
-MiniOS> execute
-[P101] 30
-[P101] program completed
-
-Round Robin, quantum 2: 5 ticks (0 idle), clock now 5.
-Programs: 1 completed, 0 faulted, 0 unfinished.
-MiniOS> registers
-Process:          none (values left by 101)
-R1  = 10
-R2  = 20
-R3  = 30
-R4  = 0
-ACC = 30
-PC  = 5
-Zero flag = 0
-MiniOS> launch
-Error: unknown command 'launch'. Type 'help' for a list.
-MiniOS> exit
-MiniOS has shut down.
+```asm
+        LOAD R1, 5
+        LOAD R2, 1
+loop:   MUL R2, R2, R1
+        SUB R1, R1, 1     ; sets the zero flag when R1 reaches 0
+        JNZ loop
+        PRINT R2          ; 120
+        HALT
 ```
 
-## Process management
+<details>
+<summary><b>Instruction set</b></summary>
 
-Each process is described by a Process Control Block (`PCB` in
-`src/process/pcb.h`): PID, name, state, priority, arrival time, declared burst,
-remaining time, saved CPU context, virtual memory, and how and when it ended.
+`a` and `b` are a register (R1 to R4, ACC) or a number. `m` is `[address]` or
+`[Rn]`.
 
-There are two kinds of process. One created from an `.asm` file has a program and
-is run by `execute`. One created from a name and a burst is a scheduling
-exercise: `schedule` simulates it, and it is never executed.
+| Instruction | Effect |
+|---|---|
+| `LOAD Rd, a` or `LOAD Rd, m` | Load a value |
+| `STORE Rs, m` | Store a register in memory |
+| `ADD`, `SUB`, `MUL`, `DIV Rd, a, b` | Calculate; also sets ACC and the zero flag |
+| `MOV Rd, a` | Copy a value |
+| `CMP a, b` | Set the zero flag if they are equal |
+| `JMP`, `JZ`, `JNZ label` | Jump always, if zero, if not zero |
+| `PRINT a` | Print a value (system call) |
+| `IO ticks` | Wait for simulated I/O (system call) |
+| `NOP`, `HALT` | Do nothing; end the program |
+
+</details>
+
+Each instruction takes one tick of a simulated clock. When a timer or I/O
+interrupt occurs, the kernel saves the registers in the process control block,
+runs the handler, and restores them or switches to another process:
 
 ```mermaid
 stateDiagram-v2
     [*] --> NEW
     NEW --> READY: admitted
     READY --> RUNNING: dispatched
-    RUNNING --> READY: preempted
-    RUNNING --> WAITING: waits for I/O
-    WAITING --> READY: I/O complete
-    RUNNING --> TERMINATED: finished or killed
-    NEW --> TERMINATED: killed
-    READY --> TERMINATED: killed
-    WAITING --> TERMINATED: killed
+    RUNNING --> READY: timer interrupt
+    RUNNING --> WAITING: I/O request
+    WAITING --> READY: I/O interrupt
+    RUNNING --> TERMINATED: HALT, fault or kill
+    READY --> TERMINATED: kill
+    WAITING --> TERMINATED: kill
     TERMINATED --> [*]
 ```
 
-`pcb_set_state()` enforces this diagram and refuses every other change.
+More: [docs/CPU_SIMULATOR.md](docs/CPU_SIMULATOR.md)
 
-- **PIDs** start at 101, only increase, and are never reused in a session.
-- **The process table** holds up to 64 records. Terminated records are kept for
-  inspection. When the table is full, a new process replaces the terminated
-  record with the lowest PID. If all 64 are active, `run` reports an error.
-- **Memory:** a program and its virtual memory are freed as soon as the process ends. The
-  PCB itself is freed when its record is replaced or when MiniOS shuts down.
+### Scheduling
 
-## CPU scheduling
-
-`schedule` plays out the declared bursts of all scheduling exercises on a
-simulated timeline, using copies. It prints a Gantt chart built from the decisions made,
-then the metrics. **It executes no instructions, and the real processes do not
-change.**
+`schedule` answers "what if" questions. It simulates processes that have only an
+arrival time, a burst and a priority, so it executes no instructions. The output
+below is for four of them, created with `run A 5 2 0`, `run B 3 1 1`,
+`run C 8 3 2` and `run D 6 2 3`; `...` marks lines left out.
 
 ```
 MiniOS> schedule rr 2
-Algorithm: Round Robin (quantum 2)
-Simulated on copies from declared bursts; no instructions are executed.
-
-Gantt chart (ticks, not to scale):
+...
 0      2      4      6      8      10     11     13     14     16     18
 | P101 | P102 | P103 | P101 | P104 | P102 | P103 | P101 | P104 | P103 |
 18     20     22
@@ -229,58 +244,33 @@ Priority (non-preemptive)     5.25       10.75      5.25         3
 Priority (preemptive)         5.00       10.50      4.25         4
 ```
 
-- **FCFS** runs processes in arrival order.
-- **SJF** runs the shortest available declared burst first.
-- **Round Robin** gives each process one quantum at a time.
-- **Priority** runs the highest priority first; the preemptive form lets a
-  higher-priority arrival interrupt the running process.
+- **FCFS** runs processes in order of arrival, **SJF** the shortest burst first.
+- **Round Robin** gives every process a turn. Here most finish later, but they
+  all start much sooner.
+- **Priority** runs the most important first; the preemptive form lets a more
+  important arrival interrupt.
 
-Turnaround = completion - arrival. Waiting = turnaround - burst. Response =
-first run - arrival. [docs/SCHEDULING.md](docs/SCHEDULING.md) covers the
-flowchart, tie-breaking rules, assumptions and a worked example.
+More: [docs/SCHEDULING.md](docs/SCHEDULING.md), with this example worked through
+by hand
 
-## CPU and interrupts
+### Virtual memory
 
-The simulated CPU has a program counter, an instruction register, registers R1 to
-R4, an accumulator (ACC) and a zero flag. Every instruction goes through fetch,
-decode and execute, and takes one tick.
+Each process has 4096 bytes of virtual memory. Physical memory has 16 frames of
+256 bytes by default.
 
-| Instruction | Effect |
-|---|---|
-| `LOAD Rd, x` | Rd = x, where x is a number, a register, `[address]` or `[Rn]` |
-| `STORE Rs, [address]` | Write Rs to data memory; `[Rn]` also works |
-| `ADD`, `SUB`, `MUL`, `DIV Rd, a, b` | Rd = ACC = the result; sets the zero flag |
-| `MOV Rd, a` | Copy a value |
-| `CMP a, b` | Set the zero flag if a equals b |
-| `JMP`, `JZ`, `JNZ label` | Jump always, if zero, or if not zero |
-| `PRINT a` | Print a value (system call) |
-| `IO ticks` | Wait for simulated I/O (system call) |
-| `NOP`, `HALT` | Do nothing; end the program |
-
-Five kinds of simulated interrupt connect programs to the kernel: timer (the
-quantum ran out), termination (HALT or a fault), I/O (a wait finished), software
-(PRINT or IO) and page fault (a page must be loaded). None of them involves host
-hardware interrupts.
-
-A program that does something illegal, such as dividing by zero, is terminated
-without affecting the others. [docs/CPU_SIMULATOR.md](docs/CPU_SIMULATOR.md) has
-the full reference and a step-by-step interrupt trace.
-
-## Memory management
-
-Each process has 4096 bytes of virtual memory, divided into pages. Physical
-memory has 16 frames of 256 bytes by default. The MMU translates every address
-that a program uses:
-
-```
-page = address / page size      offset = address % page size
-physical address = frame × page size + offset
+```mermaid
+flowchart LR
+    V["Virtual address"] --> P["Page = address / page size"]
+    V --> O["Offset = address % page size"]
+    P --> T{"Page table"}
+    T -- "in memory" --> A["Physical address =<br/>frame × page size + offset"]
+    O --> A
+    T -- "not in memory" --> F["Page fault: load the page,<br/>run the instruction again"]
+    T -- "not allocated" --> X["Fault: end the program"]
 ```
 
-A page is loaded when it is first accessed. If no frame is free, FIFO or LRU
-chooses a page to evict; it is written back to a simulated disk if it changed.
-Then the interrupted instruction runs again. An address outside a process's own
-memory ends that program.
+If no frame is free, FIFO or LRU chooses a page to evict, and it is written back
+if it changed. The policies can be compared on any list of pages:
 
 ```
 MiniOS> replacement 3 7,0,1,2,0,3,0,4,2,3,0,3,2,1,2,0,1,7,0,1
@@ -289,168 +279,105 @@ POLICY     FAULTS  HITS  FAULT RATE  REPLACEMENTS
 FIFO           15     5      75.00%            12
 LRU            12     8      60.00%             9
 Optimal         9    11      45.00%             6
+...
 ```
 
-[docs/MEMORY_MANAGEMENT.md](docs/MEMORY_MANAGEMENT.md) has the translation
-diagram, page fault steps, fragmentation, protection and limits.
+More: [docs/MEMORY_MANAGEMENT.md](docs/MEMORY_MANAGEMENT.md)
 
-## Files
+### Files
+
+Files are real files in `storage/`, so they survive a restart. Commands accept
+names and never paths, so they cannot reach outside that directory.
 
 ```
 MiniOS> create notes.txt
 File created successfully.
-MiniOS> write notes.txt
-Enter content: Hello from MiniOS.
+MiniOS> write notes.txt "Hello from MiniOS."
 Wrote 19 bytes.
 MiniOS> read notes.txt
 Hello from MiniOS.
 ```
 
-Files are stored as real files in `storage/`, which is created when needed and
-ignored by Git. Commands accept names only, never paths, so they cannot reach
-outside that directory. `write` and `append` end the text with a newline.
-
 ## Architecture
 
 ```mermaid
-flowchart LR
-    main[main.c] --> shell[shell: read and dispatch]
-    shell --> parser[parser: text to argv]
-    shell --> commands[commands: table and handlers]
-    commands --> filesystem[filesystem: stored files]
-    commands --> kernel[Kernel: simulated state]
-    kernel --> process[process: PCBs and process table]
-    kernel --> scheduler[scheduler: engine and policies]
+flowchart TD
+    main --> shell
+    shell --> kernel
+    shell --> filesystem
+    kernel --> scheduler
+    kernel --> process
+    kernel --> cpu
+    kernel --> memory
     scheduler --> process
-    kernel --> cpu[cpu: assembler, interpreter, interrupts]
     process --> cpu
-    kernel --> memory[memory: MMU, paging, replacement]
     process --> memory
 ```
 
-| Path | Responsibility |
+| Directory | Responsibility |
 |---|---|
-| `src/main.c` | Startup, shutdown, exit code |
-| `src/shell/shell.c` | Prompt, safe line reading, dispatch, history |
-| `src/shell/parser.c` | Splits a line into arguments; performs no I/O |
-| `src/shell/commands.c` | Command table and general handlers |
-| `src/shell/process_commands.c` | Handlers for `run`, `ps`, `process` and `kill` |
-| `src/shell/cpu_commands.c` | Handlers for `execute`, `cpu`, `registers` and `logs` |
-| `src/shell/file_commands.c` | Handlers for the file commands |
-| `src/shell/memory_commands.c` | Handlers for the memory commands |
-| `src/shell/schedule_commands.c`, `gantt.c` | `schedule` handler, chart drawing |
-| `src/kernel/kernel.c` | Owns the clock and process table; connects the modules |
-| `src/kernel/execution.c` | Main execution loop, dispatcher, interrupt handlers |
-| `src/kernel/eventlog.c` | Recent kernel events for `logs` |
-| `src/cpu/instructions.c` | Instruction set table |
-| `src/cpu/assembler.c` | Translates `.asm` text into instructions |
-| `src/cpu/interpreter.c` | Fetch, decode, execute |
-| `src/cpu/interrupts.c` | Interrupt types and queue |
-| `src/memory/mmu.c` | Address translation, page loading and eviction |
-| `src/memory/paging.c` | Page tables and virtual memory allocation |
-| `src/memory/replacement.c` | FIFO, LRU and Optimal |
-| `src/memory/memory.c` | Physical memory and frames |
-| `src/filesystem/filesystem.c` | File names, storage and listing |
-| `src/kernel/statistics.c` | Figures for `stats` |
-| `src/scheduler/scheduler.c` | Scheduling engine and metrics |
-| `src/scheduler/fcfs.c`, `sjf.c`, ... | One policy per algorithm |
-| `src/process/pcb.c` | PCB, state rules, name rules |
-| `src/process/process.c` | Process table, PIDs, creation, lookup, termination |
-| `src/common/` | Limits, status codes, integer parsing, host-specific code |
-| `tests/` | Test harness and one test program per area |
+| `src/shell/` | Reads and parses commands, prints results |
+| `src/kernel/` | Owns all simulated state; runs programs and handles interrupts |
+| `src/process/` | Process control blocks, states and the process table |
+| `src/scheduler/` | One simulation engine and a small policy file per algorithm |
+| `src/cpu/` | Instruction set, assembler, interpreter, interrupt queue |
+| `src/memory/` | Page tables, frames, address translation, replacement |
+| `src/filesystem/` | Stored files and name checks |
+| `src/common/` | Limits, status codes, and all host-specific code |
+| `programs/`, `examples/` | Assembly programs, and sessions for `make demo` |
+| `tests/` | One test program per area |
 
-Every module may use `common`. The parser does not know which commands exist,
-and nothing outside `shell` depends on it.
+Some design decisions:
 
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains dependencies, ownership and
-the process lifecycle.
+- **No mutable global state.** Everything hangs off structs passed by pointer, so
+  every test starts with a fresh system.
+- **The CPU knows nothing about processes or pages.** It reports a trap when it
+  needs the kernel, much like real hardware.
+- **Page faults restart the instruction**, so a program never notices them.
+- **Commands are rows in a table**, which both the dispatcher and `help` use.
 
-### Design decisions
-
-- **Command table.** Each command is one row: name, usage, summary, argument
-  limits and a function pointer. The dispatcher and `help` read the same rows,
-  so the documented usage and the accepted commands stay together.
-- **No mutable global state.** State lives in `Kernel` and `Shell` structs that
-  are passed by pointer. Tests can therefore create a fresh system each time.
-- **Streams as parameters.** The shell receives its input and output `FILE *`,
-  so tests run complete sessions without a terminal.
-- **Fixed-size buffers with checked limits.** The parser copies tokens into one
-  buffer inside `ParsedLine`, so there is nothing to free on error paths. Heap
-  memory is used only for the `Shell`, which is about 50 KB because it contains
-  the history, and for PCBs, programs and virtual memory.
-- **One scheduling engine, several policies.** An algorithm supplies only what
-  makes it different: a comparison function and two flags. The clock, ready
-  queue and metrics are written and tested once.
-- **The CPU does not know about processes.** `cpu_step()` runs one instruction
-  and returns a trap when it needs the kernel. The kernel alone decides about
-  processes, so the CPU can be tested without any.
-- **The CPU does not know about paging either.** It passes virtual addresses to
-  two functions supplied by the kernel, which connect it to the MMU.
-- **PCB pointers in the table.** The table stores pointers rather than PCBs, so
-  a PCB's address stays valid when other entries move. Lookup is a linear
-  search, which is enough for 64 entries.
-- **Platform code in one file.** ISO C cannot detect a terminal, list a directory
-  or create a file exclusively. `src/common/platform.c` does this with POSIX calls
-  on Linux and the Windows API on Windows.
+More: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), including who owns and frees
+each allocation
 
 ## Testing
 
-`make test` checks integer parsing, tokenizing and quoting, input limits,
-command errors, history, all 25 state transitions, process creation and
-termination, a full process table, scheduling, and complete sessions, including
-overlong lines, NUL bytes and end of input.
+`make test` runs more than 2800 checks. They pass on Ubuntu (GCC 15) and Windows
+(MinGW GCC 6.3) with `-Wall -Wextra -Wpedantic -Werror`. AddressSanitizer,
+UndefinedBehaviorSanitizer and Valgrind find no errors or leaks on Linux.
 
-Schedules are checked against hand-calculated results. In addition, 2000 random
-workloads per algorithm are compared, tick by tick, with a separate and
-deliberately simple simulator in `tests/test_scheduler.c`.
+Besides hand-calculated examples, modules are checked against each other:
 
-Real execution is cross-checked against the scheduling simulator: for 200 random
-sets of programs, both must finish every process at the same tick. Another test
-pauses after every tick and must see exactly the same events as without pauses.
+- The scheduler must agree with a second, much simpler simulator on 2000 random
+  workloads per algorithm.
+- Programs that really execute must finish at the ticks the scheduler predicts.
+- Pausing after every tick must not change any event.
+- Processes sharing very little memory must never lose or mix up data.
 
-The MMU is compared with the offline replacement simulator on every access of 400
-random runs, and the data of four processes sharing very little memory is
-compared with plain arrays.
-
-All code is compiled with
-`-std=c11 -Wall -Wextra -Wpedantic -Werror` plus a few stricter warnings.
+More: [docs/TEST_REPORT.md](docs/TEST_REPORT.md), including what was not tested
 
 ## Limitations
 
-- Only data is paged, not instructions. Page faults take no simulated time.
-- `execute` always uses Round Robin. The other algorithms exist only in
-  `schedule`, which has its own timeline and does not include programs.
-- Every instruction takes one tick, and I/O devices never queue requests.
-- Scheduling simulations do not include I/O waits or context-switch cost.
-- History lasts for one session, and there is no arrow-key recall or line
-  editing beyond what the terminal provides.
-- The sanitizer and Valgrind targets need Linux or WSL.
-- Files have no directories, owners or permissions. On Windows, names that differ
-  only in case mean the same file.
+- Context switches and page faults are counted but take no simulated time.
+- `execute` always uses Round Robin; the other algorithms exist in `schedule`.
+- Only data is paged, not instructions, and there is no TLB.
 - There are no threads, no synchronisation and no communication between
   processes.
+- Files have no directories, owners or permissions.
 
-## Possible improvements
+**Possible improvements:** paging instructions as well, a configurable cost for
+context switches and page faults, the other algorithms in `execute`, a TLB, and
+semaphores with shared memory.
 
-- Fetch instructions through the MMU, so that code is paged too
-- Let `execute` use the other scheduling algorithms, with ageing against
-  starvation
-- Give context switches and page faults a configurable cost
-- Add a TLB and an approximation of LRU, such as the clock algorithm
-- Add semaphores and shared memory
+## Documentation
 
-## More documentation
-
-[Architecture](docs/ARCHITECTURE.md) ·
-[Scheduling](docs/SCHEDULING.md) ·
-[CPU](docs/CPU_SIMULATOR.md) ·
-[Memory](docs/MEMORY_MANAGEMENT.md) ·
-[Test report](docs/TEST_REPORT.md) ·
-[Demo script](docs/DEMO_SCRIPT.md) ·
-[Interview guide](docs/INTERVIEW_GUIDE.md)
+| Document | Content |
+|---|---|
+| [Architecture](docs/ARCHITECTURE.md) | Modules, ownership, control flow, file system |
+| [CPU simulator](docs/CPU_SIMULATOR.md) | Instruction reference and an interrupt trace |
+| [Scheduling](docs/SCHEDULING.md) | Rules, metrics and a worked example |
+| [Memory management](docs/MEMORY_MANAGEMENT.md) | Translation, page faults and replacement |
+| [Test report](docs/TEST_REPORT.md) | Results and gaps |
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE).
-#   M i n i O S  
- 
+[MIT](LICENSE) © 2026 Ganesh Walse
