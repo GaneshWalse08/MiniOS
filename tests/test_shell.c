@@ -1,0 +1,212 @@
+/* Shell tests: single commands, then whole sessions through real streams. */
+#include "test.h"
+
+#include "shell/shell.h"
+
+/* tmpfile() needs administrator rights on some Windows runtimes, so files are
+ * created in the build directory given on the command line instead. */
+static char in_path[512];
+static char out_path[512];
+static char output[65536]; /* text written by the shell in the last run */
+
+static FILE *open_or_die(const char *path)
+{
+    FILE *file = fopen(path, "w+b");
+    if (file == NULL) {
+        perror(path);
+        exit(EXIT_FAILURE);
+    }
+    return file;
+}
+
+static void capture(FILE *out)
+{
+    rewind(out);
+    size_t n = fread(output, 1, sizeof output - 1, out);
+    output[n] = '\0';
+}
+
+/* Run a complete session with the given bytes as input. */
+static MiniosStatus run_session(const char *input, size_t size)
+{
+    Kernel kernel;
+    kernel_init(&kernel);
+    FILE *in = open_or_die(in_path);
+    FILE *out = open_or_die(out_path);
+    CHECK(fwrite(input, 1, size, in) == size);
+    rewind(in);
+
+    Shell *shell = shell_create(&kernel, in, out);
+    CHECK(shell != NULL);
+    MiniosStatus status = shell_run(shell);
+    shell_destroy(shell);
+
+    capture(out);
+    fclose(in);
+    fclose(out);
+    return status;
+}
+
+/* Execute one line in a fresh shell and capture what it printed. */
+static MiniosStatus run_line(const char *line)
+{
+    Kernel kernel;
+    kernel_init(&kernel);
+    FILE *out = open_or_die(out_path);
+    Shell *shell = shell_create(&kernel, NULL, out);
+    CHECK(shell != NULL);
+    MiniosStatus status = shell_execute_line(shell, line);
+    shell_destroy(shell);
+    capture(out);
+    fclose(out);
+    return status;
+}
+
+static int contains(const char *text)
+{
+    return strstr(output, text) != NULL;
+}
+
+static void test_valid_commands(void)
+{
+    CHECK(run_line("help") == MINIOS_OK);
+    CHECK(contains("version") && contains("history [count]") && contains("exit"));
+    CHECK(run_line("help exit") == MINIOS_OK);
+    CHECK(contains("Usage: exit"));
+    CHECK(run_line("version") == MINIOS_OK);
+    CHECK_STR(output, "MiniOS v1.0\nOperating System Simulator\nWritten in C\n");
+    CHECK(run_line("status") == MINIOS_OK);
+    CHECK(contains("Simulated time: 0 ticks"));
+}
+
+static void test_invalid_commands(void)
+{
+    CHECK(run_line("launch") == MINIOS_ERR_UNKNOWN);
+    CHECK(contains("unknown command 'launch'"));
+    CHECK(run_line("HELP") == MINIOS_ERR_UNKNOWN);
+    CHECK(run_line("\"\"") == MINIOS_ERR_UNKNOWN);
+    CHECK(run_line("help launch") == MINIOS_ERR_UNKNOWN);
+    CHECK(run_line("version now") == MINIOS_ERR_INVALID);
+    CHECK(contains("too many arguments") && contains("Usage: version"));
+    CHECK(run_line("help a b") == MINIOS_ERR_INVALID);
+    CHECK(run_line("version \"x") == MINIOS_ERR_INVALID);
+    CHECK(contains("missing closing quote"));
+    CHECK(run_line("clear") == MINIOS_ERR_IO); /* a file, not a terminal */
+}
+
+static void test_empty_line(void)
+{
+    CHECK(run_line("") == MINIOS_OK);
+    CHECK_STR(output, "");
+    CHECK(run_line("  \t ") == MINIOS_OK);
+    CHECK_STR(output, "");
+}
+
+static void test_history(void)
+{
+    Kernel kernel;
+    kernel_init(&kernel);
+    FILE *out = open_or_die(out_path);
+    Shell *shell = shell_create(&kernel, NULL, out);
+    CHECK(shell != NULL);
+
+    CHECK(shell_history_count(shell) == 0);
+    CHECK(shell_history_get(shell, 0) == NULL);
+
+    /* Blank and unsafe lines are not remembered; mistakes are. */
+    shell_execute_line(shell, "   ");
+    shell_execute_line(shell, "x\x1b[2J");
+    CHECK(shell_history_count(shell) == 0);
+    shell_execute_line(shell, "tpyo");
+    CHECK(shell_history_count(shell) == 1);
+    CHECK_STR(shell_history_get(shell, 0), "tpyo");
+
+    /* Overfill the ring: line n is "cmd<n>", and the oldest are dropped. */
+    char line[32];
+    for (int i = 2; i <= MINIOS_HISTORY_SIZE + 3; i++) {
+        snprintf(line, sizeof line, "cmd%d", i);
+        shell_execute_line(shell, line);
+    }
+    CHECK(shell_history_count(shell) == MINIOS_HISTORY_SIZE);
+    CHECK_STR(shell_history_get(shell, 0), "cmd4");
+    snprintf(line, sizeof line, "cmd%d", MINIOS_HISTORY_SIZE + 3);
+    CHECK_STR(shell_history_get(shell, MINIOS_HISTORY_SIZE - 1), line);
+    CHECK(shell_history_get(shell, MINIOS_HISTORY_SIZE) == NULL);
+
+    /* `history 2` shows the previous line and itself, numbered from the start. */
+    rewind(out);
+    CHECK(shell_execute_line(shell, "history 2") == MINIOS_OK);
+    fputc('\0', out);
+    capture(out);
+    CHECK_STR(output, "   53  cmd53\n   54  history 2\n");
+
+    CHECK(shell_execute_line(shell, "history 0") == MINIOS_ERR_RANGE);
+    CHECK(shell_execute_line(shell, "history 51") == MINIOS_ERR_RANGE);
+    CHECK(shell_execute_line(shell, "history two") == MINIOS_ERR_INVALID);
+
+    shell_destroy(shell);
+    fclose(out);
+}
+
+static MiniosStatus run_script(const char *script)
+{
+    return run_session(script, strlen(script));
+}
+
+static void test_sessions(void)
+{
+    /* exit stops the session, so nothing after it runs. */
+    CHECK(run_script("status\nexit\nversion\n") == MINIOS_OK);
+    CHECK(contains("Type 'help' to get started."));
+    CHECK(contains("MiniOS has shut down."));
+    CHECK(!contains("Written in C"));
+
+    /* End of input also shuts down, including with no final newline. */
+    CHECK(run_script("") == MINIOS_OK);
+    CHECK(contains("MiniOS has shut down."));
+    CHECK(run_script("version") == MINIOS_OK);
+    CHECK(contains("Written in C"));
+
+    /* Errors do not end the session or count as commands run. */
+    CHECK(run_script("nope\r\nversion\r\nstatus\r\nexit\r\n") == MINIOS_OK);
+    CHECK(contains("unknown command 'nope'"));
+    CHECK(contains("Commands run:   1\n"));
+}
+
+static void test_session_bad_input(void)
+{
+    /* An overlong line ending in a valid command: neither part may run. */
+    static char big[MINIOS_MAX_LINE * 3];
+    memset(big, ' ', sizeof big);
+    const char tail[] = "version\nstatus\n";
+    memcpy(big + sizeof big - (sizeof tail - 1), tail, sizeof tail - 1);
+    CHECK(run_session(big, sizeof big) == MINIOS_OK);
+    CHECK(contains("too long (limit: 1024 characters)"));
+    CHECK(!contains("Written in C"));
+    CHECK(contains("Simulated time")); /* the next line still works */
+
+    /* A NUL byte must not hide the rest of the line. */
+    static const char nul[] = "version\0junk\nstatus\n";
+    CHECK(run_session(nul, sizeof nul - 1) == MINIOS_OK);
+    CHECK(contains("control character"));
+    CHECK(!contains("Written in C"));
+    CHECK(contains("Simulated time"));
+}
+
+int main(int argc, char **argv)
+{
+    const char *dir = argc > 1 ? argv[1] : ".";
+    snprintf(in_path, sizeof in_path, "%s/shell_in.tmp", dir);
+    snprintf(out_path, sizeof out_path, "%s/shell_out.tmp", dir);
+
+    test_valid_commands();
+    test_invalid_commands();
+    test_empty_line();
+    test_history();
+    test_sessions();
+    test_session_bad_input();
+
+    remove(in_path);
+    remove(out_path);
+    return test_summary("shell");
+}

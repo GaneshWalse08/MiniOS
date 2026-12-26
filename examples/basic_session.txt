@@ -1,0 +1,10 @@
+help
+version
+help history
+status
+launch
+version now
+history 0
+version "unclosed
+history 3
+exit

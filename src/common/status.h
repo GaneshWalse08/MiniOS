@@ -1,0 +1,16 @@
+/* Result codes shared by all modules. Functions that can fail return one. */
+#ifndef MINIOS_COMMON_STATUS_H
+#define MINIOS_COMMON_STATUS_H
+
+typedef enum MiniosStatus {
+    MINIOS_OK = 0,
+    MINIOS_ERR_INVALID, /* malformed input or argument */
+    MINIOS_ERR_RANGE,   /* well-formed number outside the allowed range */
+    MINIOS_ERR_UNKNOWN, /* no such command, process, file, ... */
+    MINIOS_ERR_IO       /* reading or writing a host stream failed */
+} MiniosStatus;
+
+/* Short description of a status; never returns NULL. */
+const char *minios_status_text(MiniosStatus status);
+
+#endif

@@ -1,0 +1,10 @@
+# Build output (kept per platform and mode under build/)
+/build/
+
+# Editor and debugger leftovers
+.vscode/
+*.swp
+*~
+.gdb_history
+core
+vgcore.*
