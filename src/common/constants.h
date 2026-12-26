@@ -12,6 +12,9 @@
 /* Most tokens in one command line, counting the command name. */
 #define MINIOS_MAX_TOKENS 16
 
+/* Directory holding assembly programs, relative to where MiniOS is started. */
+#define MINIOS_PROGRAM_DIR "programs"
+
 /* Command lines remembered by `history`; older ones are overwritten. */
 #define MINIOS_HISTORY_SIZE 50
 

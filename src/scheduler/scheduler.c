@@ -230,6 +230,9 @@ MiniosStatus scheduler_run(const SchedPolicy *policy, int quantum,
         /* The copy begins its own life: NEW until its arrival tick. */
         copy->state = PROCESS_NEW;
         copy->remaining_time = copy->burst_time;
+        /* The original keeps ownership of anything it points to. */
+        copy->program = NULL;
+        copy->data = NULL;
     }
 
     Engine engine = { .result = out,

@@ -101,9 +101,10 @@ static MiniosStatus dispatch(Shell *shell, const ParsedLine *parsed)
         return MINIOS_ERR_UNKNOWN;
     }
     if (arg_count < command->min_args || arg_count > command->max_args) {
-        fprintf(shell->out, "Error: %s arguments for '%s'.\nUsage: %s\n",
+        fprintf(shell->out, "Error: %s arguments for '%s'.\nUsage: %s\n%s",
                 arg_count < command->min_args ? "missing" : "too many",
-                name, command->usage);
+                name, command->usage,
+                command->details != NULL ? command->details : "");
         return MINIOS_ERR_INVALID;
     }
 

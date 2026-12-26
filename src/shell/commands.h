@@ -20,6 +20,7 @@ typedef struct CommandSpec {
     const char *name;
     const char *usage;
     const char *summary;
+    const char *details; /* extra help lines, each ending in \n; may be NULL */
     int min_args; /* not counting the command name */
     int max_args;
     CommandHandler handler;

@@ -1,9 +1,14 @@
 # CPU scheduling in MiniOS
 
 `schedule` answers one question: *if these processes were scheduled by this
-algorithm, who would run when?* It works on copies of the processes and uses
-the burst each one declared. It executes no instructions, and the real
-processes stay READY with nothing consumed.
+algorithm, who would run when?* It works on copies of the scheduling exercises
+(processes created with `run <name> <burst>`) and uses the burst each one
+declared. It executes no instructions, and the exercises themselves stay READY
+with nothing consumed.
+
+Programs loaded from `.asm` files are left out, because their burst is unknown
+until they have run. `execute` runs those, always under Round Robin; see
+[CPU_SIMULATOR.md](CPU_SIMULATOR.md).
 
 ## How the engine works
 

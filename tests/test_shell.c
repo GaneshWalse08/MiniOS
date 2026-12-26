@@ -202,9 +202,9 @@ static void test_process_commands(void)
                      "kill 101\nkill 101\nprocess 101\nstatus\n") == MINIOS_OK);
     CHECK(contains("No processes."));
     CHECK(contains("Process 101 (Calc) created: READY."));
-    CHECK(contains("cannot execute processes yet"));
-    CHECK(contains("101         Calc          READY              2        0        5          5\n"));
-    CHECK(contains("102         Editor        READY              5        0        3          3\n"));
+    CHECK(contains("It has no program, so it is never executed."));
+    CHECK(contains("101         Calc          READY              2        0        5          5         -\n"));
+    CHECK(contains("102         Editor        READY              5        0        3          3         -\n"));
     CHECK(contains("Name:       Editor\nState:      READY\n"));
     CHECK(contains("Process 101 terminated.\n"));
     CHECK(contains("process 101 has already terminated"));
@@ -215,7 +215,7 @@ static void test_process_commands(void)
 static void test_process_command_errors(void)
 {
     CHECK(run_line("run") == MINIOS_ERR_INVALID);
-    CHECK(contains("missing arguments") && contains("Usage: run <name> <burst> [priority] [arrival]"));
+    CHECK(contains("missing arguments") && contains("Usage: run <file.asm> [priority]\n       run <name> <burst>"));
     CHECK(run_line("run a") == MINIOS_ERR_INVALID);
     CHECK(run_line("run a 1 1 1 1") == MINIOS_ERR_INVALID);
     CHECK(run_line("run a 0") == MINIOS_ERR_RANGE);
@@ -255,7 +255,7 @@ static void test_schedule_command(void)
     CHECK(contains("Throughput:              0.2500 processes per tick\n"));
     CHECK(contains("Context switches:        4\n"));
     /* The real processes are untouched. */
-    CHECK(contains("101         A             READY              2        0        5          5\n"));
+    CHECK(contains("101         A             READY              2        0        5          5         -\n"));
 
     CHECK(run_script("run A 5 2 0\nrun B 3 1 1\nschedule compare 2\n") == MINIOS_OK);
     CHECK(contains("First Come First Serve        2.00        6.00      2.00         1\n"));
@@ -277,6 +277,64 @@ static void test_schedule_command_errors(void)
     CHECK(contains("quantum must be"));
 }
 
+/* These tests read programs/, so they must start in the project directory. */
+static void test_program_commands(void)
+{
+    CHECK(run_script("run sample_program.asm\nps\nexecute\nregisters\ncpu\nps\n"
+                     "process 101\nlogs\n") == MINIOS_OK);
+    CHECK(contains("Process 101 (sample_program.asm) created: READY, 5 instructions."));
+    CHECK(contains("[P101] 30\n[P101] program completed\n"));
+    CHECK(contains("Round Robin, quantum 2: 5 ticks (0 idle), clock now 5."));
+    CHECK(contains("Programs: 1 completed, 0 faulted, 0 unfinished."));
+    CHECK(contains("R1  = 10\nR2  = 20\nR3  = 30\nR4  = 0\nACC = 30\nPC  = 5\n"));
+    CHECK(contains("State:            IDLE"));
+    CHECK(contains("Instruction reg.: HALT"));
+    CHECK(contains("Terminated: tick 5 (completed)"));
+    CHECK(contains("software interrupt: P101 PRINT 30"));
+
+    CHECK(run_script("run calculator.asm\nrun arithmetic.asm\nrun divide_by_zero.asm\n"
+                     "run io_wait.asm\nexecute 3\nprocess 103\n") == MINIOS_OK);
+    CHECK(contains("[P101] 120\n"));
+    CHECK(contains("[P102] 26\n") && contains("[P102] 14\n"));
+    CHECK(contains("[P102] 120\n") && contains("[P102] 3\n"));
+    CHECK(contains("[P103] fault at line 4: division by zero\n"));
+    CHECK(contains("[P104] 1\n") && contains("[P104] 2\n"));
+    CHECK(contains("Programs: 3 completed, 1 faulted, 0 unfinished."));
+    CHECK(contains("Fault:      division by zero (line 4)"));
+
+    /* An endless program pauses, stays RUNNING, and can be killed. */
+    CHECK(run_script("run infinite_loop.asm 1\nexecute 5 100\nps\ncpu\nkill 101\n"
+                     "execute\nstatus\n") == MINIOS_OK);
+    CHECK(contains("Paused at the tick limit."));
+    CHECK(contains("RUNNING            1        0        -          -       100\n"));
+    CHECK(contains("State:            BUSY\nProcess:          101 (infinite_loop.asm)"));
+    CHECK(contains("no program to execute"));
+    CHECK(contains("Simulated time: 100 ticks"));
+}
+
+static void test_program_command_errors(void)
+{
+    CHECK(run_line("run missing.asm") == MINIOS_ERR_UNKNOWN);
+    CHECK(contains("programs/missing.asm: cannot open the file"));
+    CHECK(run_line("run ../Makefile.asm") == MINIOS_ERR_INVALID);
+    CHECK(run_line("run ..\\x.asm") == MINIOS_ERR_INVALID);
+    CHECK(run_line("run C:x.asm") == MINIOS_ERR_INVALID);
+    CHECK(contains("a name needs"));
+    CHECK(run_line("run sample_program.asm 11") == MINIOS_ERR_RANGE);
+    CHECK(run_line("run sample_program.asm 1 2") == MINIOS_ERR_INVALID);
+    CHECK(run_line("execute") == MINIOS_ERR_UNKNOWN);
+    CHECK(run_line("execute 0") == MINIOS_ERR_RANGE);
+    CHECK(run_line("execute 2 0") == MINIOS_ERR_RANGE);
+    CHECK(run_line("logs 0") == MINIOS_ERR_RANGE);
+    CHECK(run_line("logs") == MINIOS_OK);
+    CHECK(contains("No events."));
+    CHECK(run_line("cpu") == MINIOS_OK);
+    CHECK(contains("Process:          none\n") && contains("Instruction reg.: empty"));
+    /* Programs have no declared burst, so they cannot be simulated. */
+    CHECK(run_script("run sample_program.asm\nschedule fcfs\n") == MINIOS_OK);
+    CHECK(contains("no processes to schedule"));
+}
+
 int main(int argc, char **argv)
 {
     const char *dir = argc > 1 ? argv[1] : ".";
@@ -293,6 +351,8 @@ int main(int argc, char **argv)
     test_process_command_errors();
     test_schedule_command();
     test_schedule_command_errors();
+    test_program_commands();
+    test_program_command_errors();
 
     remove(in_path);
     remove(out_path);

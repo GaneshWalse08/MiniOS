@@ -1,0 +1,14 @@
+run sample_program.asm
+execute
+registers
+run calculator.asm
+run io_wait.asm
+run divide_by_zero.asm
+execute 3 12
+ps
+cpu
+execute 3
+ps
+logs 12
+process 104
+exit

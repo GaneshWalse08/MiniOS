@@ -15,6 +15,7 @@
 #include <stdint.h>
 
 #include "common/status.h"
+#include "cpu/instructions.h"
 #include "process/pcb.h"
 
 #define PROCESS_TABLE_SIZE 64
@@ -26,7 +27,7 @@ typedef struct ProcessTable {
     int next_pid; /* PIDs only increase and are never reused */
 } ProcessTable;
 
-/* What the creator of a process chooses. */
+/* What the creator of a scheduling exercise chooses. */
 typedef struct ProcessSpec {
     const char *name; /* copied */
     int burst_time;
@@ -40,7 +41,7 @@ void process_table_init(ProcessTable *table);
 void process_table_destroy(ProcessTable *table);
 
 /*
- * Create a process in state NEW. *out points to a PCB owned by the table; it
+ * Create a scheduling exercise in state NEW. *out points to a PCB owned by the table; it
  * stays valid until the record is discarded.
  *
  * Errors: INVALID (name), RANGE (burst, priority or arrival), LIMIT (table
@@ -50,10 +51,19 @@ void process_table_destroy(ProcessTable *table);
 MiniosStatus process_create(ProcessTable *table, const ProcessSpec *spec,
                             PCB **out);
 
+/*
+ * Create a process in state NEW that will run `program`, with zeroed registers
+ * and data. Ownership of `program` passes to the process on success only.
+ * Errors are as above.
+ */
+MiniosStatus process_create_program(ProcessTable *table, const char *name, int priority,
+                                    Program *program, uint64_t now, PCB **out);
+
 /* Find by PID, terminated records included; NULL if there is none. */
 PCB *process_find(const ProcessTable *table, int pid);
 
-/* Terminate a process, keeping its record. MINIOS_ERR_STATE if it already is. */
+/* Terminate a process: free its program and data, but keep its record.
+ * MINIOS_ERR_STATE if it already is terminated. */
 MiniosStatus process_terminate(PCB *pcb, ExitReason reason, uint64_t now);
 
 /* Number of processes that have not terminated. */

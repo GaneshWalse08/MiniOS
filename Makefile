@@ -49,10 +49,11 @@ CFLAGS := $(CSTD) $(WARN) $(OPT) -Isrc
 BIN    := $(BUILD)/minios$(EXE)
 
 LIB_SRC := $(wildcard src/common/*.c src/kernel/*.c src/process/*.c \
-                      src/scheduler/*.c src/shell/*.c)
+                      src/cpu/*.c src/scheduler/*.c src/shell/*.c)
 LIB_OBJ := $(LIB_SRC:%.c=$(BUILD)/%.o)
 MAIN_OBJ := $(BUILD)/src/main.o
-TESTS    := test_utils test_parser test_process test_scheduler test_shell
+TESTS    := test_utils test_parser test_process test_cpu test_execution \
+            test_scheduler test_shell
 TEST_BIN := $(TESTS:%=$(BUILD)/tests/%$(EXE))
 TEST_OBJ := $(TESTS:%=$(BUILD)/tests/%.o)
 OBJ_DIRS := $(patsubst %/,%,$(sort $(dir $(LIB_OBJ) $(MAIN_OBJ) $(TEST_OBJ))))

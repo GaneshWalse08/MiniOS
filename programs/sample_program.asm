@@ -1,0 +1,6 @@
+; Add two numbers. Prints 30.
+        LOAD R1, 10
+        LOAD R2, 20
+        ADD R3, R1, R2
+        PRINT R3
+        HALT

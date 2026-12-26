@@ -25,7 +25,8 @@ static MiniosStatus simulate(Shell *shell, const SchedPolicy *policy, int quantu
     MiniosStatus status =
         kernel_simulate_schedule(shell->kernel, policy, quantum, result);
     if (status == MINIOS_ERR_INVALID)
-        fputs("Error: no processes to schedule. Create some with 'run'.\n", shell->out);
+        fputs("Error: no processes to schedule. Create some with "
+              "'run <name> <burst>'.\n", shell->out);
     else if (status != MINIOS_OK)
         fprintf(shell->out, "Error: scheduling failed: %s.\n",
                 minios_status_text(status));

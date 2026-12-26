@@ -62,6 +62,7 @@ const char *pcb_exit_reason_name(ExitReason reason)
     switch (reason) {
     case EXIT_REASON_NONE:      return "none";
     case EXIT_REASON_COMPLETED: return "completed";
+    case EXIT_REASON_FAULT:     return "fault";
     case EXIT_REASON_KILLED:    return "killed";
     }
     return "unknown";
