@@ -41,7 +41,8 @@ void process_table_init(ProcessTable *table);
 void process_table_destroy(ProcessTable *table);
 
 /*
- * Create a scheduling exercise in state NEW. *out points to a PCB owned by the table; it
+ * Create a scheduling exercise in state NEW. Its address space is zeroed; the
+ * caller sets it up with paging_init(). *out points to a PCB owned by the table; it
  * stays valid until the record is discarded.
  *
  * Errors: INVALID (name), RANGE (burst, priority or arrival), LIMIT (table
@@ -52,8 +53,8 @@ MiniosStatus process_create(ProcessTable *table, const ProcessSpec *spec,
                             PCB **out);
 
 /*
- * Create a process in state NEW that will run `program`, with zeroed registers
- * and data. Ownership of `program` passes to the process on success only.
+ * Create a process in state NEW that will run `program`, with zeroed registers.
+ * Ownership of `program` passes to the process on success only.
  * Errors are as above.
  */
 MiniosStatus process_create_program(ProcessTable *table, const char *name, int priority,
@@ -62,7 +63,8 @@ MiniosStatus process_create_program(ProcessTable *table, const char *name, int p
 /* Find by PID, terminated records included; NULL if there is none. */
 PCB *process_find(const ProcessTable *table, int pid);
 
-/* Terminate a process: free its program and data, but keep its record.
+/* Terminate a process: free its program and address space, but keep its
+ * record. Frames must be released before, with mmu_release().
  * MINIOS_ERR_STATE if it already is terminated. */
 MiniosStatus process_terminate(PCB *pcb, ExitReason reason, uint64_t now);
 

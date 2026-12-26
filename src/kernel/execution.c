@@ -4,7 +4,8 @@
  *
  * Each pass of the loop is one tick (or one idle period):
  *   1. If the CPU is free, dispatch the process at the front of the queue.
- *   2. Execute one instruction and advance the clock.
+ *   2. Execute one instruction and advance the clock. If it needs a page that is
+ *      not in memory, load the page and execute the instruction again.
  *   3. Raise the interrupts that this caused or that are now due.
  *   4. Handle them, which may take the process off the CPU.
  */
@@ -21,6 +22,34 @@ typedef struct Execution {
     FILE *console;
     ExecutionReport *report;
 } Execution;
+
+/* What the CPU's memory functions need: the MMU and whose memory to use. */
+typedef struct MemoryPort {
+    Mmu *mmu;
+    AddressSpace *space;
+} MemoryPort;
+
+static CpuMemoryResult to_cpu_result(MmuResult result)
+{
+    switch (result) {
+    case MMU_OK:         return CPU_MEMORY_OK;
+    case MMU_PAGE_FAULT: return CPU_MEMORY_PAGE_FAULT;
+    case MMU_INVALID:    break;
+    }
+    return CPU_MEMORY_INVALID;
+}
+
+static CpuMemoryResult port_read(void *context, int32_t address, int32_t *value)
+{
+    MemoryPort *port = context;
+    return to_cpu_result(mmu_read(port->mmu, port->space, (int)address, value));
+}
+
+static CpuMemoryResult port_write(void *context, int32_t address, int32_t value)
+{
+    MemoryPort *port = context;
+    return to_cpu_result(mmu_write(port->mmu, port->space, (int)address, value));
+}
 
 static bool is_waiting(const PCB *pcb)
 {
@@ -141,6 +170,14 @@ static MiniosStatus handle_io(Execution *ex, const Interrupt *interrupt)
     return status;
 }
 
+static MiniosStatus handle_page_fault(Execution *ex, const Interrupt *interrupt)
+{
+    Kernel *kernel = ex->kernel;
+    int page = (int)interrupt->trap.value / kernel->mmu.memory.page_size;
+    kernel_load_page(kernel, kernel->current, page);
+    return MINIOS_OK;
+}
+
 /*
  * The interrupt sequence: save the CPU context, run the handler for this type,
  * then restore the context if the interrupted process still has the CPU. If it
@@ -160,6 +197,7 @@ static MiniosStatus handle_interrupt(Execution *ex, const Interrupt *interrupt)
     case INTERRUPT_TERMINATION: status = handle_termination(ex, interrupt); break;
     case INTERRUPT_IO:          status = handle_io(ex, interrupt); break;
     case INTERRUPT_SOFTWARE:    status = handle_software(ex, interrupt); break;
+    case INTERRUPT_PAGE_FAULT:  status = handle_page_fault(ex, interrupt); break;
     case INTERRUPT_TYPE_COUNT:  break; /* not an interrupt type */
     }
 
@@ -177,13 +215,26 @@ static MiniosStatus handle_pending(Execution *ex)
     return status;
 }
 
-/* Execute one instruction of the running process: one tick. */
-static void run_instruction(Execution *ex)
+/* Execute one instruction of the running process: one tick, plus any page
+ * fault, which takes no simulated time. */
+static MiniosStatus run_instruction(Execution *ex)
 {
     Kernel *kernel = ex->kernel;
     PCB *pcb = kernel->current;
+    MemoryPort port = { &kernel->mmu, pcb->space };
+    const CpuMemory memory = { &port, port_read, port_write };
 
-    CpuTrap trap = cpu_step(&kernel->cpu, pcb->program, pcb->data);
+    CpuTrap trap = cpu_step(&kernel->cpu, pcb->program, &memory);
+    if (trap.type == TRAP_PAGE_FAULT) {
+        interrupt_raise(&kernel->interrupts,
+                        (Interrupt){ INTERRUPT_PAGE_FAULT, pcb->pid, trap });
+        MiniosStatus status = handle_pending(ex);
+        if (status != MINIOS_OK)
+            return status;
+        /* An instruction accesses one word, so it cannot fault again. */
+        trap = cpu_step(&kernel->cpu, pcb->program, &memory);
+    }
+
     kernel->clock_ticks++;
     ex->report->ticks++;
     pcb->cpu_time++;
@@ -195,6 +246,7 @@ static void run_instruction(Execution *ex)
     else if (trap.type != TRAP_NONE)
         interrupt_raise(&kernel->interrupts,
                         (Interrupt){ INTERRUPT_SOFTWARE, pcb->pid, trap });
+    return MINIOS_OK;
 }
 
 /* Raise what the clock has made due. I/O completions come before the timer, so
@@ -270,13 +322,14 @@ static MiniosStatus run_until_done(Execution *ex)
             break; /* pause */
 
         if (kernel->current != NULL)
-            run_instruction(ex);
+            status = run_instruction(ex);
         else
             idle_until(ex, sleeper->wake_time);
 
         /* System calls and endings first: a process that has just left the CPU
          * must not receive a timer interrupt as well. */
-        status = handle_pending(ex);
+        if (status == MINIOS_OK)
+            status = handle_pending(ex);
         if (status == MINIOS_OK) {
             raise_clock_interrupts(ex);
             status = handle_pending(ex);

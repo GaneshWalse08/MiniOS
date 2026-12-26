@@ -12,11 +12,6 @@
 
 #include "cpu/instructions.h"
 
-/* Private data memory of a process. Addresses count bytes, and every value
- * takes 4 bytes, so valid addresses are 0, 4, 8, ... 252. */
-#define CPU_WORD_SIZE  4
-#define CPU_DATA_WORDS 64
-
 /* Longest wait the IO instruction may ask for, in ticks. */
 #define CPU_MAX_IO_TICKS 1000000
 
@@ -41,7 +36,7 @@ typedef enum CpuFault {
     FAULT_PC_OUT_OF_RANGE,
     FAULT_BAD_INSTRUCTION,
     FAULT_DIVIDE_BY_ZERO,
-    FAULT_BAD_ADDRESS,
+    FAULT_BAD_ADDRESS, /* misaligned, or not allocated to the program */
     FAULT_BAD_IO_TICKS
 } CpuFault;
 
@@ -50,7 +45,9 @@ typedef enum CpuTrapType {
     TRAP_PRINT, /* system call: print `value` */
     TRAP_IO,    /* system call: wait `value` ticks for I/O */
     TRAP_HALT,  /* the program ended */
-    TRAP_FAULT  /* the program did something illegal; see `fault` */
+    TRAP_FAULT, /* the program did something illegal; see `fault` */
+    TRAP_PAGE_FAULT /* address `value` is not in memory: load its page, then
+                     * execute the same instruction again */
 } CpuTrapType;
 
 typedef struct CpuTrap {
@@ -59,17 +56,31 @@ typedef struct CpuTrap {
     CpuFault fault;
 } CpuTrap;
 
+typedef enum CpuMemoryResult {
+    CPU_MEMORY_OK,
+    CPU_MEMORY_PAGE_FAULT,
+    CPU_MEMORY_INVALID
+} CpuMemoryResult;
+
+/* The CPU's connection to memory. It passes on virtual addresses and does not
+ * know how they are translated. */
+typedef struct CpuMemory {
+    void *context; /* handed to both functions */
+    CpuMemoryResult (*read)(void *context, int32_t address, int32_t *value);
+    CpuMemoryResult (*write)(void *context, int32_t address, int32_t value);
+} CpuMemory;
+
 void cpu_init(Cpu *cpu);
 
 void cpu_save_context(const Cpu *cpu, CpuContext *out);
 void cpu_load_context(Cpu *cpu, const CpuContext *context);
 
 /*
- * Fetch, decode and execute one instruction. `data` has CPU_DATA_WORDS words.
- * On a fault, registers and data are unchanged and the program counter stays
- * at the offending instruction.
+ * Fetch, decode and execute one instruction. After TRAP_FAULT or
+ * TRAP_PAGE_FAULT, registers and memory are unchanged and the program counter
+ * is still at the same instruction.
  */
-CpuTrap cpu_step(Cpu *cpu, const Program *program, int32_t *data);
+CpuTrap cpu_step(Cpu *cpu, const Program *program, const CpuMemory *memory);
 
 /* Explanation of a fault; never returns NULL. */
 const char *cpu_fault_text(CpuFault fault);

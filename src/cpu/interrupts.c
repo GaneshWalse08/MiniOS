@@ -31,6 +31,7 @@ const char *interrupt_name(InterruptType type)
     case INTERRUPT_TERMINATION: return "termination";
     case INTERRUPT_IO:          return "I/O";
     case INTERRUPT_SOFTWARE:    return "software";
+    case INTERRUPT_PAGE_FAULT:  return "page fault";
     case INTERRUPT_TYPE_COUNT:  break;
     }
     return "unknown";

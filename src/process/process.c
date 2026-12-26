@@ -13,9 +13,9 @@ void process_table_init(ProcessTable *table)
 static void release_resources(PCB *pcb)
 {
     free(pcb->program);
-    free(pcb->data);
+    free(pcb->space);
     pcb->program = NULL;
-    pcb->data = NULL;
+    pcb->space = NULL;
 }
 
 static void free_pcb(PCB *pcb)
@@ -69,6 +69,11 @@ static MiniosStatus add_process(ProcessTable *table, const char *name, int prior
     PCB *pcb = calloc(1, sizeof *pcb);
     if (pcb == NULL)
         return MINIOS_ERR_NO_MEMORY;
+    pcb->space = calloc(1, sizeof *pcb->space);
+    if (pcb->space == NULL) {
+        free(pcb);
+        return MINIOS_ERR_NO_MEMORY;
+    }
     if (full)
         remove_entry(table, discard);
 
@@ -106,19 +111,12 @@ MiniosStatus process_create(ProcessTable *table, const ProcessSpec *spec, PCB **
 MiniosStatus process_create_program(ProcessTable *table, const char *name, int priority,
                                     Program *program, uint64_t now, PCB **out)
 {
-    int32_t *data = calloc(CPU_DATA_WORDS, sizeof *data);
-    if (data == NULL)
-        return MINIOS_ERR_NO_MEMORY;
-
     PCB *pcb = NULL;
     MiniosStatus status = add_process(table, name, priority, now, &pcb);
-    if (status != MINIOS_OK) {
-        free(data);
+    if (status != MINIOS_OK)
         return status;
-    }
     pcb->has_program = true;
     pcb->program = program;
-    pcb->data = data;
     *out = pcb;
     return MINIOS_OK;
 }

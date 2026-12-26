@@ -4,7 +4,8 @@
 /* Operands after decoding: values are read, addresses are worked out. */
 typedef struct Decoded {
     int32_t values[INSTRUCTION_MAX_OPERANDS]; /* registers, numbers, targets */
-    int32_t *memory; /* the word named by a memory operand, if there is one */
+    bool uses_memory; /* the instruction has an operand such as [20] or [R1] */
+    int32_t address;  /* virtual address of that operand */
 } Decoded;
 
 static CpuTrap trap(CpuTrapType type, int32_t value)
@@ -27,13 +28,13 @@ static CpuFault fetch(Cpu *cpu, const Program *program)
     return FAULT_NONE;
 }
 
-static CpuFault decode(const Cpu *cpu, int32_t *data, Decoded *out)
+static CpuFault decode(const Cpu *cpu, Decoded *out)
 {
     const Instruction *ir = &cpu->ir;
     if (!instruction_is_valid(ir))
         return FAULT_BAD_INSTRUCTION;
 
-    *out = (Decoded){ { 0 }, NULL };
+    *out = (Decoded){ { 0 }, false, 0 };
     for (int i = 0; i < opcode_operand_count(ir->opcode); i++) {
         Operand operand = ir->operands[i];
         bool uses_register = operand.kind == OPERAND_REGISTER ||
@@ -41,10 +42,8 @@ static CpuFault decode(const Cpu *cpu, int32_t *data, Decoded *out)
         int32_t value = uses_register ? cpu->context.registers[operand.value]
                                       : operand.value;
         if (operand.kind == OPERAND_DIRECT || operand.kind == OPERAND_INDIRECT) {
-            if (value < 0 || value >= CPU_DATA_WORDS * CPU_WORD_SIZE ||
-                value % CPU_WORD_SIZE != 0)
-                return FAULT_BAD_ADDRESS;
-            out->memory = &data[value / CPU_WORD_SIZE];
+            out->uses_memory = true;
+            out->address = value;
         } else {
             out->values[i] = value;
         }
@@ -70,7 +69,17 @@ static int32_t calculate(Opcode opcode, int64_t a, int64_t b)
     return (int32_t)result;
 }
 
-static CpuTrap execute(Cpu *cpu, const Decoded *decoded)
+/* Trap for the outcome of a memory access. */
+static CpuTrap memory_trap(CpuMemoryResult result, int32_t address)
+{
+    if (result == CPU_MEMORY_PAGE_FAULT)
+        return trap(TRAP_PAGE_FAULT, address);
+    if (result == CPU_MEMORY_INVALID)
+        return fault_trap(FAULT_BAD_ADDRESS);
+    return trap(TRAP_NONE, 0);
+}
+
+static CpuTrap execute(Cpu *cpu, const Decoded *decoded, const CpuMemory *memory)
 {
     CpuContext *context = &cpu->context;
     Opcode opcode = cpu->ir.opcode;
@@ -81,12 +90,21 @@ static CpuTrap execute(Cpu *cpu, const Decoded *decoded)
     CpuTrap result = trap(TRAP_NONE, 0);
 
     switch (opcode) {
-    case OP_LOAD:
-        context->registers[destination] =
-            decoded->memory != NULL ? *decoded->memory : values[1];
+    case OP_LOAD: {
+        int32_t value = values[1];
+        if (decoded->uses_memory)
+            result = memory_trap(memory->read(memory->context, decoded->address, &value),
+                                 decoded->address);
+        if (result.type != TRAP_NONE)
+            return result;
+        context->registers[destination] = value;
         break;
+    }
     case OP_STORE:
-        *decoded->memory = values[0];
+        result = memory_trap(memory->write(memory->context, decoded->address, values[0]),
+                             decoded->address);
+        if (result.type != TRAP_NONE)
+            return result;
         break;
     case OP_DIV:
         if (values[2] == 0)
@@ -141,16 +159,16 @@ static CpuTrap execute(Cpu *cpu, const Decoded *decoded)
     return result;
 }
 
-CpuTrap cpu_step(Cpu *cpu, const Program *program, int32_t *data)
+CpuTrap cpu_step(Cpu *cpu, const Program *program, const CpuMemory *memory)
 {
     CpuFault fault = fetch(cpu, program);
     if (fault != FAULT_NONE)
         return fault_trap(fault);
 
     Decoded decoded;
-    fault = decode(cpu, data, &decoded);
+    fault = decode(cpu, &decoded);
     if (fault != FAULT_NONE)
         return fault_trap(fault);
 
-    return execute(cpu, &decoded);
+    return execute(cpu, &decoded, memory);
 }

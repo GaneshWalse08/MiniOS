@@ -1,27 +1,12 @@
 #include "shell/process_commands.h"
 
 #include <inttypes.h>
-#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
-#include "common/utils.h"
 #include "cpu/assembler.h"
 #include "process/process.h"
 #include "shell/arguments.h"
-
-static MiniosStatus parse_pid(Shell *shell, const char *text, int *pid)
-{
-    MiniosStatus status = util_parse_int(text, 1, INT_MAX, pid);
-    if (status != MINIOS_OK)
-        fprintf(shell->out, "Error: '%s' is not a valid PID.\n", text);
-    return status;
-}
-
-static void report_unknown_pid(Shell *shell, int pid)
-{
-    fprintf(shell->out, "Error: no process with PID %d.\n", pid);
-}
 
 static bool is_program_file(const char *name)
 {
@@ -192,16 +177,10 @@ static void print_program_details(FILE *out, const PCB *pcb)
 MiniosStatus cmd_process(Shell *shell, int argc, char *const argv[])
 {
     (void)argc;
-    int pid = 0;
-    MiniosStatus status = parse_pid(shell, argv[1], &pid);
+    PCB *pcb = NULL;
+    MiniosStatus status = argument_find_process(shell, argv[1], &pcb);
     if (status != MINIOS_OK)
         return status;
-
-    const PCB *pcb = process_find(&shell->kernel->processes, pid);
-    if (pcb == NULL) {
-        report_unknown_pid(shell, pid);
-        return MINIOS_ERR_UNKNOWN;
-    }
 
     FILE *out = shell->out;
     fprintf(out, "PID:        %d\n", pcb->pid);
@@ -210,6 +189,7 @@ MiniosStatus cmd_process(Shell *shell, int argc, char *const argv[])
     fprintf(out, "Priority:   %d (%d = highest, %d = lowest)\n", pcb->priority,
             PCB_MIN_PRIORITY, PCB_MAX_PRIORITY);
     fprintf(out, "Arrival:    tick %" PRIu64 "\n", pcb->arrival_time);
+    fprintf(out, "Paging:     %" PRIu64 " page faults\n", pcb->page_faults);
     if (pcb->has_program) {
         print_program_details(out, pcb);
     } else {
@@ -225,17 +205,15 @@ MiniosStatus cmd_process(Shell *shell, int argc, char *const argv[])
 MiniosStatus cmd_kill(Shell *shell, int argc, char *const argv[])
 {
     (void)argc;
-    int pid = 0;
-    MiniosStatus status = parse_pid(shell, argv[1], &pid);
+    PCB *pcb = NULL;
+    MiniosStatus status = argument_find_process(shell, argv[1], &pcb);
     if (status != MINIOS_OK)
         return status;
 
-    status = kernel_kill(shell->kernel, pid);
+    status = kernel_kill(shell->kernel, pcb->pid);
     if (status == MINIOS_OK)
-        fprintf(shell->out, "Process %d terminated.\n", pid);
-    else if (status == MINIOS_ERR_UNKNOWN)
-        report_unknown_pid(shell, pid);
+        fprintf(shell->out, "Process %d terminated.\n", pcb->pid);
     else
-        fprintf(shell->out, "Error: process %d has already terminated.\n", pid);
+        fprintf(shell->out, "Error: process %d has already terminated.\n", pcb->pid);
     return status;
 }

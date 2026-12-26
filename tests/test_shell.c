@@ -335,6 +335,76 @@ static void test_program_command_errors(void)
     CHECK(contains("no processes to schedule"));
 }
 
+static void test_memory_commands(void)
+{
+    CHECK(run_script("memory config 512 256\nmemory policy fifo\nrun A 5\nallocate 101 700\n"
+                     "translate 101 250\npagefault 101 250\ntranslate 101 250\n"
+                     "pagefault 101 0\npagefault 101 256\npagefault 101 512\n"
+                     "page-table 101\nmemory\nmemory frames\ndeallocate 101 0\n"
+                     "translate 101 0\nmemory\n") == MINIOS_OK);
+    CHECK(contains("Memory:    4096 Bytes\nPage Size: 256 Bytes\n")); /* banner */
+    CHECK(contains("Memory: 512 bytes in 2 frames of 256 bytes."));
+    CHECK(contains("Allocated 700 bytes for process 101 at virtual address 0: 3 pages"));
+    CHECK(contains("Offset:           250\nFrame Number:     none."));
+    CHECK(contains("Loaded into frame 0.\n"));
+    CHECK(contains("Page Number:      0\nOffset:           250\n"
+                   "Frame Number:     0\nPhysical Address: 250\n"));
+    CHECK(contains("Page hit: the page is already in memory."));
+    CHECK(contains("FIFO evicted page 0 of process 101 (unchanged, so not written back)"));
+    CHECK(contains("   0     0 -  255  no           -  -\n"));
+    CHECK(contains("   1   256 -  511  yes          1  no\n"));
+    CHECK(contains("   2   512 -  767  yes          0  no\n"));
+    CHECK(contains("3 of 16 pages allocated, 2 in memory. Page faults: 3."));
+    CHECK(contains("Used Memory:  512 bytes (2 frames)"));
+    CHECK(contains("Internal fragmentation:   68 bytes"));
+    CHECK(contains("Accesses:           4\nPage hits:          1\n"
+                   "Page faults:        3 (75.00%)\nReplacements:       1 (0 written back)"));
+    CHECK(contains("    0      101     2  no\n"));
+    CHECK(contains("address 0 is not allocated to process 101"));
+    CHECK(contains("Used Memory:  0 bytes (0 frames)"));
+
+    CHECK(run_line("replacement 3 7,0,1,2,0,3,0,4,2,3,0,3,2,1,2,0,1,7,0,1") == MINIOS_OK);
+    CHECK(contains("FIFO           15     5      75.00%            12\n"));
+    CHECK(contains("LRU            12     8      60.00%             9\n"));
+    CHECK(contains("Optimal         9    11      45.00%             6\n"));
+
+    /* Without a PID, the running (here: paused) process is used. */
+    CHECK(run_script("run page_walk.asm\nexecute 2 3\ntranslate 0\nexecute\n") == MINIOS_OK);
+    CHECK(contains("Process:          101\nVirtual Address:  0\n"));
+    CHECK(contains("[P101] 120\n"));
+    CHECK(run_script("run bad_address.asm\nexecute\n") == MINIOS_OK);
+    CHECK(contains("[P101] fault at line 4: invalid memory address"));
+}
+
+static void test_memory_command_errors(void)
+{
+    CHECK(run_line("memory bogus") == MINIOS_ERR_INVALID);
+    CHECK(run_line("memory frames") == MINIOS_OK);
+    CHECK(run_line("memory policy optimal") == MINIOS_ERR_UNKNOWN);
+    CHECK(run_line("memory config 4096 100") == MINIOS_ERR_RANGE);
+    CHECK(run_line("memory config 4000 256") == MINIOS_ERR_RANGE);
+    CHECK(run_line("memory config 65537 256") == MINIOS_ERR_RANGE);
+    CHECK(run_line("allocate 101 5") == MINIOS_ERR_UNKNOWN);
+    CHECK(run_line("page-table x") == MINIOS_ERR_INVALID);
+    CHECK(run_line("translate 0") == MINIOS_ERR_INVALID);
+    CHECK(contains("a PID is needed"));
+    CHECK(run_line("replacement 0 1,2") == MINIOS_ERR_RANGE);
+    CHECK(run_line("replacement 3 1,,2") == MINIOS_ERR_INVALID);
+    CHECK(run_line("replacement 3 1,2,") == MINIOS_ERR_INVALID);
+    CHECK(run_line("replacement 3 \"\"") == MINIOS_ERR_INVALID);
+    CHECK(run_line("replacement 3 1,-2") == MINIOS_ERR_INVALID);
+    CHECK(run_script("run A 5\nmemory config 4096 256\nallocate 101 0\nallocate 101 4097\n"
+                     "allocate 101 4096\nallocate 101 1\ndeallocate 101 8\n"
+                     "translate 101 4096\ntranslate 101 -1\nkill 101\n"
+                     "page-table 101\n") == MINIOS_OK);
+    CHECK(contains("only while no process is active"));
+    CHECK(contains("size must be a whole number from 1 to 4096"));
+    CHECK(contains("no free virtual range of 1 bytes"));
+    CHECK(contains("no allocation of process 101 starts at address 8"));
+    CHECK(contains("address must be a whole number from 0 to 4095"));
+    CHECK(contains("process 101 has terminated and has no memory"));
+}
+
 int main(int argc, char **argv)
 {
     const char *dir = argc > 1 ? argv[1] : ".";
@@ -353,6 +423,8 @@ int main(int argc, char **argv)
     test_schedule_command_errors();
     test_program_commands();
     test_program_command_errors();
+    test_memory_commands();
+    test_memory_command_errors();
 
     remove(in_path);
     remove(out_path);

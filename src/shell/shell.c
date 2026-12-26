@@ -132,20 +132,25 @@ MiniosStatus shell_execute_line(Shell *shell, const char *line)
     return dispatch(shell, &parsed);
 }
 
-static void print_banner(FILE *out)
+static void print_banner(const Shell *shell)
 {
+    const PhysicalMemory *memory = &shell->kernel->mmu.memory;
+
     fputs("=========================================\n"
           "              " MINIOS_NAME " v" MINIOS_VERSION "\n"
           "       " MINIOS_DESCRIPTION "\n"
           "=========================================\n\n"
-          "Type 'help' to get started.\n\n", out);
+          "CPU:       Simulated Single-Core Processor\n", shell->out);
+    fprintf(shell->out, "Memory:    %d Bytes\nPage Size: %d Bytes\n",
+            memory->frame_count * memory->page_size, memory->page_size);
+    fputs("Scheduler: Round Robin\n\nType 'help' to get started.\n\n", shell->out);
 }
 
 MiniosStatus shell_run(Shell *shell)
 {
     char line[MINIOS_MAX_LINE + 1];
 
-    print_banner(shell->out);
+    print_banner(shell);
     while (shell->running) {
         fputs(MINIOS_NAME "> ", shell->out);
         /* The prompt has no newline, so it must be flushed to be visible. */

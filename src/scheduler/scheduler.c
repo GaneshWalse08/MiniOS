@@ -232,7 +232,7 @@ MiniosStatus scheduler_run(const SchedPolicy *policy, int quantum,
         copy->remaining_time = copy->burst_time;
         /* The original keeps ownership of anything it points to. */
         copy->program = NULL;
-        copy->data = NULL;
+        copy->space = NULL;
     }
 
     Engine engine = { .result = out,

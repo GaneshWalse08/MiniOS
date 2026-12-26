@@ -2,7 +2,7 @@
  * Process Control Block: everything MiniOS knows about one process.
  *
  * A field is added in the phase whose code maintains it, so every value here
- * is real. Memory mappings will join with the memory module. Scheduling metrics live in SchedJob, not here, because each
+ * is real. Scheduling metrics live in SchedJob, not here, because each
  * simulation of the same process produces different ones.
  */
 #ifndef MINIOS_PROCESS_PCB_H
@@ -13,6 +13,7 @@
 
 #include "common/status.h"
 #include "cpu/cpu.h"
+#include "memory/paging.h"
 
 #define PCB_MAX_NAME 31 /* characters, excluding the terminator */
 
@@ -47,6 +48,8 @@ typedef struct PCB {
     ProcessState state;          /* change only through pcb_set_state() */
     int priority;                /* smaller number = higher priority */
     uint64_t arrival_time;       /* tick at which scheduling first sees it */
+    AddressSpace *space;         /* owned: virtual memory; NULL once terminated */
+    uint64_t page_faults;        /* pages loaded for this process */
 
     /* Scheduling exercises only; 0 for processes that have a program. */
     int burst_time;              /* declared CPU need, in ticks */
@@ -55,7 +58,6 @@ typedef struct PCB {
     /* Processes with a program only. */
     bool has_program;            /* stays true after `program` is released */
     Program *program;            /* owned; NULL once terminated */
-    int32_t *data;               /* owned; CPU_DATA_WORDS private words */
     CpuContext context;          /* CPU state saved while not running */
     uint64_t cpu_time;           /* ticks spent executing instructions */
     uint64_t wake_time;          /* tick at which I/O ends, while WAITING */

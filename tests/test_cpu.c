@@ -7,7 +7,36 @@
 #include "cpu/cpu.h"
 
 static Cpu cpu;
-static int32_t data[CPU_DATA_WORDS];
+
+/* A flat 256-byte memory standing in for the MMU. Reading address 128 reports
+ * a missing page while page_missing is set. */
+static int32_t data[64];
+static bool page_missing;
+
+static CpuMemoryResult check(int32_t address)
+{
+    if (address < 0 || address >= 256 || address % 4 != 0)
+        return CPU_MEMORY_INVALID;
+    return page_missing && address == 128 ? CPU_MEMORY_PAGE_FAULT : CPU_MEMORY_OK;
+}
+
+static CpuMemoryResult flat_read(void *context, int32_t address, int32_t *value)
+{
+    CpuMemoryResult result = check(address);
+    if (result == CPU_MEMORY_OK)
+        *value = ((int32_t *)context)[address / 4];
+    return result;
+}
+
+static CpuMemoryResult flat_write(void *context, int32_t address, int32_t value)
+{
+    CpuMemoryResult result = check(address);
+    if (result == CPU_MEMORY_OK)
+        ((int32_t *)context)[address / 4] = value;
+    return result;
+}
+
+static const CpuMemory memory = { data, flat_read, flat_write };
 static int steps; /* taken by the last run() */
 
 /* Assemble and run a program alone, from a fresh CPU, until it traps (PRINT
@@ -28,7 +57,7 @@ static CpuTrap run(const char *source)
         return trap;
     }
     while (trap.type == TRAP_NONE && steps < 1000) {
-        trap = cpu_step(&cpu, program, data);
+        trap = cpu_step(&cpu, program, &memory);
         steps++;
     }
     free(program);
@@ -75,6 +104,32 @@ static void test_memory(void)
     CHECK(faults("LOAD R1, [-4]", FAULT_BAD_ADDRESS));
     CHECK(faults("LOAD R1, [2]", FAULT_BAD_ADDRESS)); /* not a multiple of 4 */
     CHECK(faults("LOAD R1, 2147483644\nSTORE R1, [R1]", FAULT_BAD_ADDRESS));
+}
+
+/* A page fault changes nothing, so the instruction can simply run again. */
+static void test_page_fault_restart(void)
+{
+    static const char *const sources[] = { "LOAD R1, [128]\nHALT", "STORE R1, [128]\nHALT" };
+    for (int i = 0; i < 2; i++) {
+        Program *program = NULL;
+        AsmError error;
+        CHECK(assembler_assemble(sources[i], &program, &error) == MINIOS_OK);
+        if (program == NULL)
+            continue;
+        cpu_init(&cpu);
+        cpu.context.registers[REG_R1] = 5;
+        data[32] = 77;
+        page_missing = true;
+        CpuTrap trap = cpu_step(&cpu, program, &memory);
+        CHECK(trap.type == TRAP_PAGE_FAULT && trap.value == 128);
+        CHECK(cpu.context.pc == 0 && cpu.context.registers[REG_R1] == 5 && data[32] == 77);
+        page_missing = false;
+        CHECK(cpu_step(&cpu, program, &memory).type == TRAP_NONE);
+        CHECK(cpu.context.pc == 1);
+        CHECK(cpu.context.registers[REG_R1] == (i == 0 ? 77 : 5));
+        CHECK(data[32] == (i == 0 ? 77 : 5));
+        free(program);
+    }
 }
 
 static void test_flags_and_jumps(void)
@@ -132,15 +187,15 @@ static void test_corrupt_instructions(void)
     for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
         cpu_init(&cpu);
         program.code[0] = bad[i];
-        CpuTrap trap = cpu_step(&cpu, &program, data);
+        CpuTrap trap = cpu_step(&cpu, &program, &memory);
         CHECK(trap.type == TRAP_FAULT && trap.fault == FAULT_BAD_INSTRUCTION);
     }
 
     /* A wild jump is caught by the next fetch. */
     cpu_init(&cpu);
     program.code[0] = (Instruction){ OP_JMP, { { OPERAND_TARGET, -7 } }, 1 };
-    CHECK(cpu_step(&cpu, &program, data).type == TRAP_NONE);
-    CHECK(cpu_step(&cpu, &program, data).fault == FAULT_PC_OUT_OF_RANGE);
+    CHECK(cpu_step(&cpu, &program, &memory).type == TRAP_NONE);
+    CHECK(cpu_step(&cpu, &program, &memory).fault == FAULT_PC_OUT_OF_RANGE);
 }
 
 static void check_error(const char *source, int line, const char *message)
@@ -226,6 +281,7 @@ int main(void)
 {
     test_instructions();
     test_memory();
+    test_page_fault_restart();
     test_flags_and_jumps();
     test_overflow_wraps();
     test_faults();

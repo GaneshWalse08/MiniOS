@@ -15,6 +15,7 @@
 #include "cpu/cpu.h"
 #include "cpu/interrupts.h"
 #include "kernel/eventlog.h"
+#include "memory/mmu.h"
 #include "process/process.h"
 #include "scheduler/scheduler.h"
 
@@ -27,6 +28,7 @@ typedef struct Kernel {
     uint64_t idle_ticks; /* ticks in which every program was waiting for I/O */
 
     ProcessTable processes;
+    Mmu mmu;
 
     Cpu cpu;
     PCB *current;   /* the RUNNING process, or NULL; owned by `processes` */
@@ -51,14 +53,15 @@ void kernel_destroy(Kernel *kernel);
 
 /*
  * Create a scheduling exercise and admit it: NEW -> READY. It has a declared
- * burst but no program, so it is used by simulations and never executed.
+ * burst but no program, so it is used by simulations and never executed. It has
+ * no memory until some is allocated to it.
  * Errors are those of process_create().
  */
 MiniosStatus kernel_spawn(Kernel *kernel, const ProcessSpec *spec, PCB **out);
 
 /*
  * Create a process that runs `program`, arriving now, and put it at the back
- * of the ready queue. The kernel takes ownership of `program` on success only.
+ * of the ready queue. All its virtual memory is allocated. The kernel takes ownership of `program` on success only.
  * Errors are those of process_create_program().
  */
 MiniosStatus kernel_spawn_program(Kernel *kernel, const char *name, int priority,
@@ -105,6 +108,21 @@ typedef struct ExecutionReport {
  */
 MiniosStatus kernel_execute(Kernel *kernel, int quantum, int max_ticks, FILE *console,
                             ExecutionReport *report);
+
+/*
+ * Set the sizes of physical memory and pages, and reset memory statistics.
+ * Errors: STATE (there are processes that have not terminated), RANGE.
+ */
+MiniosStatus kernel_configure_memory(Kernel *kernel, int total, int page_size);
+
+/* Load a missing page for a process; counts and logs the page fault. */
+PageLoad kernel_load_page(Kernel *kernel, PCB *pcb, int page);
+
+/*
+ * Free the allocation that starts at `address`, with its frames.
+ * MINIOS_ERR_UNKNOWN if no allocation starts there.
+ */
+MiniosStatus kernel_deallocate(Kernel *kernel, PCB *pcb, int address);
 
 /* Add a process to the back of the ready queue; it must be READY. */
 void kernel_enqueue_ready(Kernel *kernel, PCB *pcb);

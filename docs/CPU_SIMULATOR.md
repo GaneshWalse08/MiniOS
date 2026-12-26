@@ -61,9 +61,11 @@ loop:   MUL R2, R2, R1
 `t` is a label or an instruction number. Results that do not fit in 32 bits wrap
 around.
 
-**Data memory.** Each process has 256 private bytes, zeroed at the start.
+**Data memory.** Each process has 4096 private bytes, zeroed at the start.
 Addresses count bytes and each value takes 4, so valid addresses are 0, 4, 8, up
-to 252. Code is stored separately and cannot be read or changed by programs.
+to 4092. They are virtual addresses, translated by the MMU; see
+[MEMORY_MANAGEMENT.md](MEMORY_MANAGEMENT.md). Code is stored
+separately and cannot be read or changed by programs.
 
 ## Fetch, decode, execute
 
@@ -71,7 +73,7 @@ to 252. Code is stored separately and cannot be read or changed by programs.
 
 1. **Fetch:** check the PC and copy the instruction into the IR.
 2. **Decode:** check the instruction, read its registers and work out addresses.
-3. **Execute:** change registers, memory or the flag.
+3. **Execute:** access memory, change registers or the flag.
 4. **Update the PC:** next instruction, or the jump target.
 
 The assembler has already turned the text into structs, so decoding means
@@ -82,12 +84,17 @@ stays at that instruction. The faults are: PC outside the program (often a
 missing HALT), invalid instruction, division by zero, invalid address, and
 invalid I/O duration.
 
+A **page fault** is different: nothing is wrong with the program. It also leaves
+everything unchanged, but the kernel then loads the page and the same
+instruction runs again.
+
 ## Interrupts
 
 | Type | Raised when | Handler |
 |---|---|---|
 | Software | PRINT or IO is executed | prints, or moves the process to WAITING |
-| Termination | HALT is executed or a fault occurs | ends the process, frees its program and data |
+| Termination | HALT is executed or a fault occurs | ends the process, frees its program and memory |
+| Page fault | an instruction needs a page that is not in memory | loads the page; the instruction runs again |
 | I/O | a waiting process's time is up | moves it to READY |
 | Timer | the process has used its quantum | moves it to READY if another is ready; otherwise it continues |
 
@@ -107,8 +114,9 @@ flowchart TD
 If every program is waiting, the clock jumps to the next wake-up, and those ticks
 are counted as idle.
 
-Several interrupts can fall on the same tick. The order is software or
-termination first, then I/O, then the timer. So:
+Several interrupts can fall on the same tick. A page fault is handled while its
+instruction is still running. After that the order is software or termination,
+then I/O, then the timer. So:
 
 - a process that has just blocked or ended gets no timer interrupt;
 - a process that wakes up joins the queue ahead of one preempted at that tick,

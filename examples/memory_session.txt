@@ -1,0 +1,18 @@
+memory
+run Demo 5
+allocate 101 700
+translate 101 250
+pagefault 101 250
+translate 101 250
+page-table 101
+translate 101 800
+run page_walk.asm
+run page_walk.asm
+execute 5
+memory
+logs 6
+run bad_address.asm
+execute
+replacement 3 7,0,1,2,0,3,0,4,2,3,0,3,2,1,2,0,1,7,0,1
+replacement 4 1,2,3,4,1,2,5,1,2,3,4,5
+exit

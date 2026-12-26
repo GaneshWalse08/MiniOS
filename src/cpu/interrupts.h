@@ -15,13 +15,14 @@ typedef enum InterruptType {
     INTERRUPT_TERMINATION, /* the running program halted or faulted */
     INTERRUPT_IO,          /* I/O that a process waits for has finished */
     INTERRUPT_SOFTWARE,    /* system call: PRINT or IO */
+    INTERRUPT_PAGE_FAULT,  /* the running program needs a page loaded */
     INTERRUPT_TYPE_COUNT
 } InterruptType;
 
 typedef struct Interrupt {
     InterruptType type;
     int pid;      /* the process concerned */
-    CpuTrap trap; /* details for TERMINATION and SOFTWARE */
+    CpuTrap trap; /* details for TERMINATION, SOFTWARE and PAGE_FAULT */
 } Interrupt;
 
 /* Most that can be pending at once: one I/O completion for each of 64

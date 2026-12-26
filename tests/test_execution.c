@@ -249,7 +249,7 @@ static void test_kill_in_every_state(void)
     CHECK(kernel.current == NULL && kernel.cpu.state == CPU_IDLE);
     CHECK(kernel_kill(&kernel, running->pid) == MINIOS_OK); /* was READY */
     CHECK(kernel_kill(&kernel, waiting->pid) == MINIOS_OK);
-    CHECK(waiting->program == NULL && waiting->data == NULL); /* released */
+    CHECK(waiting->program == NULL && waiting->space == NULL); /* released */
     CHECK(kernel_kill(&kernel, waiting->pid) == MINIOS_ERR_STATE);
 
     CHECK(execute(2, 100) == MINIOS_OK);
@@ -263,7 +263,7 @@ static void test_kill_in_every_state(void)
 static void test_faults_are_contained(void)
 {
     start();
-    PCB *bad = spawn("NOP\n\nSTORE R1, [1000]\nHALT");
+    PCB *bad = spawn("NOP\n\nSTORE R1, [5000]\nHALT");
     PCB *endless = spawn("NOP"); /* runs off its end */
     PCB *good = spawn("PRINT 3\nHALT");
     CHECK(execute(1, 100) == MINIOS_OK);
@@ -290,6 +290,67 @@ static void test_simultaneous_wakeups(void)
     CHECK(report.completed == PROCESS_TABLE_SIZE);
     CHECK(kernel.interrupt_counts[INTERRUPT_IO] == PROCESS_TABLE_SIZE);
     CHECK(kernel.clock_ticks == 101 + PROCESS_TABLE_SIZE);
+    finish();
+}
+
+/* 2 programs touching 16 pages each, in memories from 1 to 32 frames. */
+static void test_programs_share_memory(void)
+{
+    static const char walk[] =
+        "LOAD R2, %d\nfill: STORE R2, [R1]\nADD R2, R2, 1\nADD R1, R1, 256\n"
+        "CMP R1, 4096\nJNZ fill\nLOAD R1, 0\nread: LOAD R3, [R1]\nADD R4, R4, R3\n"
+        "ADD R1, R1, 256\nCMP R1, 4096\nJNZ read\nHALT";
+    uint64_t ticks = 0;
+    for (int policy = REPLACE_FIFO; policy <= REPLACE_LRU; policy++) {
+        for (int frames = 1; frames <= 32; frames++) {
+            start();
+            kernel.mmu.policy = (ReplacementPolicy)policy;
+            CHECK(kernel_configure_memory(&kernel, frames * 256, 256) == MINIOS_OK);
+            char source[512];
+            snprintf(source, sizeof source, walk, 0);
+            PCB *a = spawn(source);
+            snprintf(source, sizeof source, walk, 100);
+            PCB *b = spawn(source);
+            CHECK(execute(3, 100000) == MINIOS_OK);
+            CHECK(a->context.registers[REG_R4] == 120);
+            CHECK(b->context.registers[REG_R4] == 1720);
+
+            const MmuStats *stats = &kernel.mmu.stats;
+            CHECK(stats->accesses == 64);
+            CHECK(a->page_faults + b->page_faults == stats->faults);
+            CHECK(kernel.interrupt_counts[INTERRUPT_PAGE_FAULT] == stats->faults);
+            CHECK(frames < 32 ? stats->faults > 32 : stats->faults == 32);
+            CHECK(kernel.mmu.memory.used_frames == 0); /* all released */
+            /* Page faults take no simulated time. */
+            CHECK(ticks == 0 || ticks == kernel.clock_ticks);
+            ticks = kernel.clock_ticks;
+            finish();
+        }
+    }
+}
+
+static void test_memory_and_processes(void)
+{
+    start();
+    ProcessSpec spec = { "exercise", 5, 5, 0 };
+    PCB *exercise = NULL;
+    CHECK(kernel_spawn(&kernel, &spec, &exercise) == MINIOS_OK);
+    CHECK(exercise->space->region_count == 0); /* starts without memory */
+    CHECK(kernel_configure_memory(&kernel, 1024, 256) == MINIOS_ERR_STATE);
+
+    /* Freeing memory under a paused program makes its next access illegal. */
+    PCB *pcb = spawn("STORE R1, [0]\nSTORE R1, [0]\nHALT");
+    CHECK(execute(2, 1) == MINIOS_OK);
+    CHECK(kernel.mmu.memory.used_frames == 1);
+    CHECK(kernel_deallocate(&kernel, pcb, 256) == MINIOS_ERR_UNKNOWN);
+    CHECK(kernel_deallocate(&kernel, pcb, 0) == MINIOS_OK);
+    CHECK(kernel.mmu.memory.used_frames == 0);
+    CHECK(execute(2, 100) == MINIOS_OK);
+    CHECK(pcb->fault == FAULT_BAD_ADDRESS && pcb->fault_line == 2);
+
+    CHECK(kernel_kill(&kernel, exercise->pid) == MINIOS_OK);
+    CHECK(kernel_configure_memory(&kernel, 1000, 256) == MINIOS_ERR_RANGE);
+    CHECK(kernel_configure_memory(&kernel, 1024, 256) == MINIOS_OK);
     finish();
 }
 
@@ -320,6 +381,8 @@ int main(int argc, char **argv)
     test_kill_in_every_state();
     test_faults_are_contained();
     test_simultaneous_wakeups();
+    test_programs_share_memory();
+    test_memory_and_processes();
     test_rejected();
     remove(console_path);
     return test_summary("execution");

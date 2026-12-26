@@ -7,6 +7,7 @@
 #include "common/utils.h"
 #include "process/process.h"
 #include "shell/cpu_commands.h"
+#include "shell/memory_commands.h"
 #include "shell/process_commands.h"
 #include "shell/schedule_commands.h"
 
@@ -48,6 +49,27 @@ static const CommandSpec command_table[] = {
       "Algorithms: fcfs, sjf, rr, priority, priority-p, compare.\n"
       "Only rr and compare use a quantum.\n",
       1, 2, cmd_schedule },
+    { "memory", "memory", "Display memory status (see 'help memory')",
+      "       memory frames                     List the frames in use\n"
+      "       memory policy <fifo|lru>          Choose the page replacement policy\n"
+      "       memory config <bytes> <page size> Change the sizes (no active process)\n",
+      0, 3, cmd_memory },
+    { "allocate", "allocate <pid> <bytes>", "Allocate virtual memory",
+      NULL, 2, 2, cmd_allocate },
+    { "deallocate", "deallocate <pid> <address>", "Free an allocation",
+      "The address must be the start of an allocation.\n",
+      2, 2, cmd_deallocate },
+    { "page-table", "page-table <pid>", "Display a page table",
+      NULL, 1, 1, cmd_page_table },
+    { "translate", "translate [pid] <address>", "Translate a virtual address",
+      "Changes nothing. Without a PID, the running process is used.\n",
+      1, 2, cmd_translate },
+    { "pagefault", "pagefault [pid] <address>", "Access an address, loading its page",
+      "Without a PID, the running process is used.\n",
+      1, 2, cmd_pagefault },
+    { "replacement", "replacement <frames> <pages>", "Compare FIFO, LRU and Optimal",
+      "Pages are separated by commas: replacement 3 7,0,1,2,0,3\n",
+      2, 2, cmd_replacement },
     { "history", "history [count]", "Display recent commands",
       NULL, 0, 1, cmd_history },
     { "clear", "clear", "Clear the screen",
