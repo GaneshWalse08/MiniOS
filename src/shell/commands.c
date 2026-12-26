@@ -5,6 +5,8 @@
 
 #include "common/platform.h"
 #include "common/utils.h"
+#include "process/process.h"
+#include "shell/process_commands.h"
 
 static MiniosStatus cmd_help(Shell *shell, int argc, char *const argv[]);
 static MiniosStatus cmd_version(Shell *shell, int argc, char *const argv[]);
@@ -19,6 +21,10 @@ static const CommandSpec command_table[] = {
     { "version", "version",         "Display version information",         0, 0, cmd_version },
     { "status",  "status",          "Display system status",               0, 0, cmd_status },
     { "history", "history [count]", "Display recent commands",             0, 1, cmd_history },
+    { "run",     "run <name> <burst> [priority]", "Create a process",        2, 3, cmd_run },
+    { "ps",      "ps",              "List processes",                      0, 0, cmd_ps },
+    { "process", "process <pid>",   "Display one process in detail",       1, 1, cmd_process },
+    { "kill",    "kill <pid>",      "Terminate a process",                 1, 1, cmd_kill },
     { "clear",   "clear",           "Clear the screen",                    0, 0, cmd_clear },
     { "exit",    "exit",            "Shut down MiniOS",                    0, 0, cmd_exit },
 };
@@ -48,7 +54,7 @@ static MiniosStatus cmd_help(Shell *shell, int argc, char *const argv[])
 
     fputs("Available Commands:\n", shell->out);
     for (size_t i = 0; i < command_count; i++)
-        fprintf(shell->out, "  %-18s %s\n", command_table[i].usage,
+        fprintf(shell->out, "  %-30s %s\n", command_table[i].usage,
                 command_table[i].summary);
     return MINIOS_OK;
 }
@@ -69,6 +75,10 @@ static MiniosStatus cmd_status(Shell *shell, int argc, char *const argv[])
     fprintf(shell->out, "System:         %s v%s\n", MINIOS_NAME, MINIOS_VERSION);
     fprintf(shell->out, "Simulated time: %" PRIu64 " ticks\n",
             shell->kernel->clock_ticks);
+    const ProcessTable *processes = &shell->kernel->processes;
+    size_t active = process_active_count(processes);
+    fprintf(shell->out, "Processes:      %zu active, %zu terminated\n", active,
+            processes->count - active);
     fprintf(shell->out, "Commands run:   %" PRIu64 "\n", shell->commands_run);
     return MINIOS_OK;
 }

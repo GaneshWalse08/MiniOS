@@ -2,13 +2,16 @@
 #
 #   make            build the simulator          make test      build and run tests
 #   make run        start the shell              make sanitize  tests under ASan + UBSan
-#   make demo       run the scripted session     make valgrind  tests under Valgrind
+#   make demo       run a scripted session       make valgrind  tests under Valgrind
 #   make clean      remove build/
+#
+# DEMO=<name> selects examples/<name>.txt for `make demo`.
 #
 # MODE=debug (default) | release | sanitize. On Windows use mingw32-make.
 # Each platform and mode has its own output directory, so objects never mix.
 
 MODE   ?= debug
+DEMO   ?= basic_session
 CSTD   := -std=c11
 WARN   := -Wall -Wextra -Wpedantic -Werror -Wshadow -Wstrict-prototypes \
           -Wmissing-prototypes -Wformat=2
@@ -45,10 +48,10 @@ BUILD  := build/$(PLATFORM)-$(MODE)
 CFLAGS := $(CSTD) $(WARN) $(OPT) -Isrc
 BIN    := $(BUILD)/minios$(EXE)
 
-LIB_SRC := $(wildcard src/common/*.c src/kernel/*.c src/shell/*.c)
+LIB_SRC := $(wildcard src/common/*.c src/kernel/*.c src/process/*.c src/shell/*.c)
 LIB_OBJ := $(LIB_SRC:%.c=$(BUILD)/%.o)
 MAIN_OBJ := $(BUILD)/src/main.o
-TESTS    := test_utils test_parser test_shell
+TESTS    := test_utils test_parser test_process test_shell
 TEST_BIN := $(TESTS:%=$(BUILD)/tests/%$(EXE))
 TEST_OBJ := $(TESTS:%=$(BUILD)/tests/%.o)
 OBJ_DIRS := $(patsubst %/,%,$(sort $(dir $(LIB_OBJ) $(MAIN_OBJ) $(TEST_OBJ))))
@@ -74,7 +77,7 @@ run: $(BIN)
 	@$(call native,$(BIN))
 
 demo: $(BIN)
-	@$(call native,$(BIN)) < $(call native,examples/basic_session.txt)
+	@$(call native,$(BIN)) < $(call native,examples/$(DEMO).txt)
 
 # One target per test program, so `make -j test` runs them in parallel.
 # Each program receives a directory where it may create temporary files.

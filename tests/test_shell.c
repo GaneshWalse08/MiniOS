@@ -40,6 +40,7 @@ static MiniosStatus run_session(const char *input, size_t size)
     CHECK(shell != NULL);
     MiniosStatus status = shell_run(shell);
     shell_destroy(shell);
+    kernel_destroy(&kernel);
 
     capture(out);
     fclose(in);
@@ -57,6 +58,7 @@ static MiniosStatus run_line(const char *line)
     CHECK(shell != NULL);
     MiniosStatus status = shell_execute_line(shell, line);
     shell_destroy(shell);
+    kernel_destroy(&kernel);
     capture(out);
     fclose(out);
     return status;
@@ -145,6 +147,7 @@ static void test_history(void)
     CHECK(shell_execute_line(shell, "history two") == MINIOS_ERR_INVALID);
 
     shell_destroy(shell);
+    kernel_destroy(&kernel);
     fclose(out);
 }
 
@@ -193,6 +196,46 @@ static void test_session_bad_input(void)
     CHECK(contains("Simulated time"));
 }
 
+static void test_process_commands(void)
+{
+    CHECK(run_script("ps\nrun Calc 5 2\nrun Editor 3\nps\nprocess 102\n"
+                     "kill 101\nkill 101\nprocess 101\nstatus\n") == MINIOS_OK);
+    CHECK(contains("No processes."));
+    CHECK(contains("Process 101 (Calc) created: READY."));
+    CHECK(contains("cannot execute processes yet"));
+    CHECK(contains("101         Calc          READY              2        5          5\n"));
+    CHECK(contains("102         Editor        READY              5        3          3\n"));
+    CHECK(contains("Name:       Editor\nState:      READY\n"));
+    CHECK(contains("Process 101 terminated.\n"));
+    CHECK(contains("process 101 has already terminated"));
+    CHECK(contains("Terminated: tick 0 (killed)"));
+    CHECK(contains("Processes:      1 active, 1 terminated"));
+}
+
+static void test_process_command_errors(void)
+{
+    CHECK(run_line("run") == MINIOS_ERR_INVALID);
+    CHECK(contains("missing arguments") && contains("Usage: run <name> <burst> [priority]"));
+    CHECK(run_line("run a") == MINIOS_ERR_INVALID);
+    CHECK(run_line("run a 1 1 1") == MINIOS_ERR_INVALID);
+    CHECK(run_line("run a 0") == MINIOS_ERR_RANGE);
+    CHECK(contains("burst must be"));
+    CHECK(run_line("run a five") == MINIOS_ERR_INVALID);
+    CHECK(run_line("run a 5 11") == MINIOS_ERR_RANGE);
+    CHECK(contains("priority must be"));
+    CHECK(run_line("run a/b 5") == MINIOS_ERR_INVALID);
+    CHECK(contains("a name needs"));
+    CHECK(run_line("run \"\" 5") == MINIOS_ERR_INVALID);
+    CHECK(run_line("ps all") == MINIOS_ERR_INVALID);
+    CHECK(run_line("kill") == MINIOS_ERR_INVALID);
+    CHECK(run_line("kill abc") == MINIOS_ERR_INVALID);
+    CHECK(contains("'abc' is not a valid PID"));
+    CHECK(run_line("kill -1") == MINIOS_ERR_RANGE);
+    CHECK(run_line("kill 101") == MINIOS_ERR_UNKNOWN);
+    CHECK(run_line("process 101") == MINIOS_ERR_UNKNOWN);
+    CHECK(contains("no process with PID 101"));
+}
+
 int main(int argc, char **argv)
 {
     const char *dir = argc > 1 ? argv[1] : ".";
@@ -205,6 +248,8 @@ int main(int argc, char **argv)
     test_history();
     test_sessions();
     test_session_bad_input();
+    test_process_commands();
+    test_process_command_errors();
 
     remove(in_path);
     remove(out_path);

@@ -1,0 +1,15 @@
+ps
+run Calculator 5 2
+run Editor 3 1
+run Backup 8
+ps
+process 102
+kill 102
+kill 102
+kill 999
+run bad/name 5
+run Zero 0
+ps
+process 102
+status
+exit
