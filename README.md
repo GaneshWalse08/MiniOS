@@ -452,3 +452,5 @@ All code is compiled with
 ## Licence
 
 MIT, see [LICENSE](LICENSE).
+#   M i n i O S  
+ 
