@@ -10,24 +10,24 @@ Everything it manages is simulated in software.
 ## Problem and objectives
 
 Operating systems hide their internal work: choosing which process runs,
-translating addresses, handling interrupts. MiniOS aims to make those
+translating addresses, handling interrupts. MiniOS makes those
 mechanisms visible and testable in a small, readable code base, controlled
 through its own shell.
 
-## Status
+## Features
 
-MiniOS is built in six phases. **Phases 1 to 5 are implemented so far.**
+- **Shell** with quoting, history, input limits and clear error messages
+- **Processes** with a PCB, enforced state transitions and a process table
+- **Scheduling**: FCFS, SJF, Round Robin and Priority (both kinds), with Gantt
+  charts, metrics and a comparison
+- **CPU** with 15 instructions, an assembler, context switches and five kinds of
+  simulated interrupt
+- **Virtual memory** with paging, page faults, FIFO and LRU replacement, and a
+  comparison with Optimal
+- **Files** that survive a restart
 
-| Phase | Content | State |
-|---|---|---|
-| 1 | Foundation, custom shell, command parser | Done |
-| 2 | Process management | Done |
-| 3 | CPU scheduling | Done |
-| 4 | CPU interpreter and interrupts | Done |
-| 5 | Memory management and paging | Done |
-| 6 | Virtual file system and final integration | Planned |
-
-Commands for later phases are not listed by `help` until they work.
+Technologies: C11, GCC, Make, GDB, Valgrind and the GCC sanitizers. There are no
+third-party libraries.
 
 ## Build and run
 
@@ -56,7 +56,7 @@ On Windows, use `mingw32-make` wherever this file says `make`.
 | `make` | Build the simulator |
 | `make run` | Start the shell |
 | `make demo` | Run the commands in `examples/basic_session.txt` |
-| `make demo DEMO=memory_session` | The same for another file in `examples/` |
+| `make demo DEMO=full_session` | A tour of all modules; other sessions are in `examples/` |
 | `make test` | Build and run all tests |
 | `make sanitize` | Run the tests with AddressSanitizer and UBSan (Linux) |
 | `make valgrind` | Run the tests under Valgrind (Linux) |
@@ -93,6 +93,14 @@ Add `MODE=release` for an optimised build. Output goes to
 | `translate [pid] <address>` | Translate a virtual address |
 | `pagefault [pid] <address>` | Access an address, loading its page if missing |
 | `replacement <frames> <pages>` | Compare FIFO, LRU and Optimal on a list of pages |
+| `files` | List files |
+| `file <name>` | Show size, date and location of a file |
+| `create <name>` | Create an empty file |
+| `read <name>` | Show the contents of a file |
+| `write <name> [text]` | Replace the contents; asks for a line if there is no text |
+| `append <name> [text]` | Add a line |
+| `delete <name>` | Delete a file |
+| `stats` | Show statistics about processes, CPU, memory and files |
 | `history [count]` | Show up to 50 recent command lines |
 | `clear` | Clear the screen |
 | `exit` | Shut down MiniOS (end of input, Ctrl+D on Linux, also works) |
@@ -286,6 +294,22 @@ Optimal         9    11      45.00%             6
 [docs/MEMORY_MANAGEMENT.md](docs/MEMORY_MANAGEMENT.md) has the translation
 diagram, page fault steps, fragmentation, protection and limits.
 
+## Files
+
+```
+MiniOS> create notes.txt
+File created successfully.
+MiniOS> write notes.txt
+Enter content: Hello from MiniOS.
+Wrote 19 bytes.
+MiniOS> read notes.txt
+Hello from MiniOS.
+```
+
+Files are stored as real files in `storage/`, which is created when needed and
+ignored by Git. Commands accept names only, never paths, so they cannot reach
+outside that directory. `write` and `append` end the text with a newline.
+
 ## Architecture
 
 ```mermaid
@@ -293,6 +317,7 @@ flowchart LR
     main[main.c] --> shell[shell: read and dispatch]
     shell --> parser[parser: text to argv]
     shell --> commands[commands: table and handlers]
+    commands --> filesystem[filesystem: stored files]
     commands --> kernel[Kernel: simulated state]
     kernel --> process[process: PCBs and process table]
     kernel --> scheduler[scheduler: engine and policies]
@@ -311,6 +336,7 @@ flowchart LR
 | `src/shell/commands.c` | Command table and general handlers |
 | `src/shell/process_commands.c` | Handlers for `run`, `ps`, `process` and `kill` |
 | `src/shell/cpu_commands.c` | Handlers for `execute`, `cpu`, `registers` and `logs` |
+| `src/shell/file_commands.c` | Handlers for the file commands |
 | `src/shell/memory_commands.c` | Handlers for the memory commands |
 | `src/shell/schedule_commands.c`, `gantt.c` | `schedule` handler, chart drawing |
 | `src/kernel/kernel.c` | Owns the clock and process table; connects the modules |
@@ -324,6 +350,8 @@ flowchart LR
 | `src/memory/paging.c` | Page tables and virtual memory allocation |
 | `src/memory/replacement.c` | FIFO, LRU and Optimal |
 | `src/memory/memory.c` | Physical memory and frames |
+| `src/filesystem/filesystem.c` | File names, storage and listing |
+| `src/kernel/statistics.c` | Figures for `stats` |
 | `src/scheduler/scheduler.c` | Scheduling engine and metrics |
 | `src/scheduler/fcfs.c`, `sjf.c`, ... | One policy per algorithm |
 | `src/process/pcb.c` | PCB, state rules, name rules |
@@ -333,6 +361,9 @@ flowchart LR
 
 Every module may use `common`. The parser does not know which commands exist,
 and nothing outside `shell` depends on it.
+
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains dependencies, ownership and
+the process lifecycle.
 
 ### Design decisions
 
@@ -358,9 +389,9 @@ and nothing outside `shell` depends on it.
 - **PCB pointers in the table.** The table stores pointers rather than PCBs, so
   a PCB's address stays valid when other entries move. Lookup is a linear
   search, which is enough for 64 entries.
-- **Platform code in one file.** Clearing the screen needs a terminal check
-  that ISO C lacks. `src/common/platform.c` uses `isatty()` on POSIX and the
-  console API on Windows.
+- **Platform code in one file.** ISO C cannot detect a terminal, list a directory
+  or create a file exclusively. `src/common/platform.c` does this with POSIX calls
+  on Linux and the Windows API on Windows.
 
 ## Testing
 
@@ -386,7 +417,6 @@ All code is compiled with
 
 ## Limitations
 
-- There is no file system yet.
 - Only data is paged, not instructions. Page faults take no simulated time.
 - `execute` always uses Round Robin. The other algorithms exist only in
   `schedule`, which has its own timeline and does not include programs.
@@ -395,6 +425,29 @@ All code is compiled with
 - History lasts for one session, and there is no arrow-key recall or line
   editing beyond what the terminal provides.
 - The sanitizer and Valgrind targets need Linux or WSL.
+- Files have no directories, owners or permissions. On Windows, names that differ
+  only in case mean the same file.
+- There are no threads, no synchronisation and no communication between
+  processes.
+
+## Possible improvements
+
+- Fetch instructions through the MMU, so that code is paged too
+- Let `execute` use the other scheduling algorithms, with ageing against
+  starvation
+- Give context switches and page faults a configurable cost
+- Add a TLB and an approximation of LRU, such as the clock algorithm
+- Add semaphores and shared memory
+
+## More documentation
+
+[Architecture](docs/ARCHITECTURE.md) ·
+[Scheduling](docs/SCHEDULING.md) ·
+[CPU](docs/CPU_SIMULATOR.md) ·
+[Memory](docs/MEMORY_MANAGEMENT.md) ·
+[Test report](docs/TEST_REPORT.md) ·
+[Demo script](docs/DEMO_SCRIPT.md) ·
+[Interview guide](docs/INTERVIEW_GUIDE.md)
 
 ## Licence
 

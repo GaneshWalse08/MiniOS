@@ -9,6 +9,10 @@
 /* True for the characters that separate tokens: space and tab. */
 bool util_is_blank(char c);
 
+/* True if text holds a control character other than a tab. Such characters
+ * could change the terminal when the text is displayed. */
+bool util_has_control_character(const char *text);
+
 /*
  * Parse a whole string as a decimal int within [min, max].
  * Unlike atoi(), this rejects empty text, leading spaces, trailing characters

@@ -60,6 +60,9 @@ typedef struct PCB {
     Program *program;            /* owned; NULL once terminated */
     CpuContext context;          /* CPU state saved while not running */
     uint64_t cpu_time;           /* ticks spent executing instructions */
+    uint64_t io_time;            /* ticks of I/O asked for so far */
+    bool started;                /* has been dispatched at least once */
+    uint64_t first_run;          /* tick of the first dispatch, if started */
     uint64_t wake_time;          /* tick at which I/O ends, while WAITING */
     CpuFault fault;              /* set if exit_reason is FAULT */
     int fault_line;              /* source line of the fault; 0 if none */

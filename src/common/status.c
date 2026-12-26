@@ -10,6 +10,7 @@ const char *minios_status_text(MiniosStatus status)
     case MINIOS_ERR_IO:        return "input/output error";
     case MINIOS_ERR_STATE:     return "not allowed in the current state";
     case MINIOS_ERR_LIMIT:     return "limit reached";
+    case MINIOS_ERR_EXISTS:    return "already exists";
     case MINIOS_ERR_NO_MEMORY: return "out of memory";
     }
     return "unrecognised status";

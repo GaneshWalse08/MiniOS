@@ -4,6 +4,7 @@
 
 #include "cpu/assembler.h"
 #include "kernel/kernel.h"
+#include "kernel/statistics.h"
 
 static Kernel kernel;
 static ExecutionReport report;
@@ -103,6 +104,11 @@ static void test_idle_while_waiting(void)
     spawn("IO 10\nHALT");
     CHECK(execute(2, 100) == MINIOS_OK);
     CHECK(kernel.clock_ticks == 12 && report.ticks == 12 && report.idle_ticks == 10);
+    SystemStats stats;
+    statistics_collect(&kernel, &stats);
+    CHECK(stats.completed == 1 && stats.average_turnaround == 12.0);
+    CHECK(stats.average_waiting == 0.0); /* waiting for I/O is not READY time */
+    CHECK(stats.cpu_utilization > 16.66 && stats.cpu_utilization < 16.67);
     finish();
 
     /* The limit can fall inside an idle period. */
@@ -191,6 +197,11 @@ static void test_pause_is_invisible(void)
     CHECK_STR(printed, first_output);
 }
 
+static int nearly_equal(double a, double b)
+{
+    return a - b < 1e-6 && b - a < 1e-6;
+}
+
 /*
  * The scheduler simulation (phase 3) and real execution are separate code.
  * For programs without I/O that all start at tick 0, both must finish every
@@ -226,6 +237,13 @@ static void test_matches_scheduler(void)
             mismatches += pcbs[i]->termination_time != simulated.jobs[i].completion;
         mismatches += kernel.context_switches != simulated.context_switches;
         mismatches += kernel.clock_ticks != simulated.total_time;
+
+        /* The averages must agree as well; both add up the same integers. */
+        SystemStats stats;
+        statistics_collect(&kernel, &stats);
+        mismatches += !nearly_equal(stats.average_turnaround, simulated.average_turnaround);
+        mismatches += !nearly_equal(stats.average_waiting, simulated.average_waiting);
+        mismatches += !nearly_equal(stats.average_response, simulated.average_response);
         kernel_destroy(&exercises);
         finish();
     }

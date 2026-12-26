@@ -167,6 +167,7 @@ static void print_program_details(FILE *out, const PCB *pcb)
     for (int i = 0; i < REGISTER_COUNT; i++)
         fprintf(out, " %s=%d", register_name(i), (int)pcb->context.registers[i]);
     fputc('\n', out);
+    fprintf(out, "I/O time:   %" PRIu64 " ticks requested\n", pcb->io_time);
     if (pcb->state == PROCESS_WAITING)
         fprintf(out, "I/O ends:   tick %" PRIu64 "\n", pcb->wake_time);
     if (pcb->exit_reason == EXIT_REASON_FAULT)

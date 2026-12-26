@@ -1,6 +1,9 @@
 # Build output (kept per platform and mode under build/)
 /build/
 
+# Files created with MiniOS; the directory is made when it is needed
+/storage/
+
 # Editor and debugger leftovers
 .vscode/
 *.swp

@@ -1,0 +1,32 @@
+run calculator.asm
+run io_wait.asm
+run divide_by_zero.asm
+ps
+execute 3 8
+ps
+registers
+logs 12
+execute 3
+memory config 1024 256
+run page_walk.asm
+run page_walk.asm
+execute 5 40
+page-table 104
+translate 104 0
+execute 5
+memory
+run P1 5 2 0
+run P2 3 1 1
+run P3 8 3 2
+run P4 6 2 3
+schedule rr 2
+schedule compare 2
+replacement 3 7,0,1,2,0,3,0,4,2,3,0,3,2,1,2,0,1,7,0,1
+create demo-session.txt
+write demo-session.txt "Hello from MiniOS."
+append demo-session.txt "This file is stored on the host."
+read demo-session.txt
+files
+delete demo-session.txt
+stats
+exit

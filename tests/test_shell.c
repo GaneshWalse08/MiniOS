@@ -7,6 +7,7 @@
  * created in the build directory given on the command line instead. */
 static char in_path[512];
 static char out_path[512];
+static FileSystem files; /* in the build directory, not the real storage */
 static char output[65536]; /* text written by the shell in the last run */
 
 static FILE *open_or_die(const char *path)
@@ -36,7 +37,7 @@ static MiniosStatus run_session(const char *input, size_t size)
     CHECK(fwrite(input, 1, size, in) == size);
     rewind(in);
 
-    Shell *shell = shell_create(&kernel, in, out);
+    Shell *shell = shell_create(&kernel, &files, in, out);
     CHECK(shell != NULL);
     MiniosStatus status = shell_run(shell);
     shell_destroy(shell);
@@ -54,7 +55,7 @@ static MiniosStatus run_line(const char *line)
     Kernel kernel;
     kernel_init(&kernel);
     FILE *out = open_or_die(out_path);
-    Shell *shell = shell_create(&kernel, NULL, out);
+    Shell *shell = shell_create(&kernel, &files, NULL, out);
     CHECK(shell != NULL);
     MiniosStatus status = shell_execute_line(shell, line);
     shell_destroy(shell);
@@ -109,7 +110,7 @@ static void test_history(void)
     Kernel kernel;
     kernel_init(&kernel);
     FILE *out = open_or_die(out_path);
-    Shell *shell = shell_create(&kernel, NULL, out);
+    Shell *shell = shell_create(&kernel, &files, NULL, out);
     CHECK(shell != NULL);
 
     CHECK(shell_history_count(shell) == 0);
@@ -405,11 +406,109 @@ static void test_memory_command_errors(void)
     CHECK(contains("process 101 has terminated and has no memory"));
 }
 
+static void delete_all_files(void)
+{
+    FileInfo *list = NULL;
+    size_t count = 0;
+    CHECK(fs_list(&files, &list, &count) == MINIOS_OK);
+    for (size_t i = 0; i < count; i++)
+        CHECK(fs_delete(&files, list[i].name) == MINIOS_OK);
+    free(list);
+}
+
+static void test_file_commands(void)
+{
+    CHECK(run_script("files\ncreate notes.txt\nread notes.txt\nwrite notes.txt\n"
+                     "  Hello from \"MiniOS\".\nread notes.txt\n"
+                     "append notes.txt \"second line\"\nfiles\nfile notes.txt\n") == MINIOS_OK);
+    CHECK(contains("No files."));
+    CHECK(contains("File created successfully."));
+    CHECK(contains("(empty file)"));
+    /* The answer to the question is taken literally, blanks and quotes too. */
+    CHECK(contains("Enter content: Wrote 23 bytes.\n"));
+    CHECK(contains("MiniOS>   Hello from \"MiniOS\".\n"));
+    CHECK(contains("Appended 12 bytes."));
+    CHECK(contains("notes.txt               35  "));
+    CHECK(contains("1 file, 35 bytes"));
+    CHECK(contains("Size:      35 bytes"));
+
+    /* A new shell and kernel still see the file: it survives a restart. */
+    CHECK(run_line("read notes.txt") == MINIOS_OK);
+    CHECK_STR(output, "  Hello from \"MiniOS\".\nsecond line\n");
+    CHECK(run_line("write notes.txt short") == MINIOS_OK);
+    CHECK(run_line("read notes.txt") == MINIOS_OK);
+    CHECK_STR(output, "short\n");
+    CHECK(run_line("delete notes.txt") == MINIOS_OK);
+    CHECK(run_line("files") == MINIOS_OK);
+    CHECK_STR(output, "No files.\n");
+
+    /* Control characters from outside MiniOS do not reach the terminal. */
+    CHECK(run_line("create raw") == MINIOS_OK);
+    CHECK(fs_write(&files, "raw", "a\x1b[2Jb", 6) == MINIOS_OK);
+    CHECK(run_line("read raw") == MINIOS_OK);
+    CHECK_STR(output, "a?[2Jb\n");
+    CHECK(run_line("delete raw") == MINIOS_OK);
+}
+
+static void test_file_command_errors(void)
+{
+    CHECK(run_line("create ../escape.txt") == MINIOS_ERR_INVALID);
+    CHECK(contains("is not a valid file name"));
+    CHECK(run_line("read ..\\..\\x") == MINIOS_ERR_INVALID);
+    CHECK(run_line("delete /etc/passwd") == MINIOS_ERR_INVALID);
+    CHECK(run_line("read none.txt") == MINIOS_ERR_UNKNOWN);
+    CHECK(contains("there is no file 'none.txt'"));
+    CHECK(run_line("write none.txt") == MINIOS_ERR_UNKNOWN); /* without asking */
+    CHECK(run_line("append none.txt x") == MINIOS_ERR_UNKNOWN);
+    CHECK(run_line("create a.txt") == MINIOS_OK);
+    CHECK(run_line("create a.txt") == MINIOS_ERR_EXISTS);
+    CHECK(contains("already exists"));
+    CHECK(run_line("write a.txt two words") == MINIOS_ERR_INVALID);
+
+    /* Problems with the answer leave the file alone and the session usable. */
+    CHECK(run_script("write a.txt kept\nwrite a.txt\nbad\x1b[2J\nread a.txt\n"
+                     "write a.txt") == MINIOS_OK);
+    CHECK(contains("the text contains a control character"));
+    CHECK(contains("MiniOS> kept\n"));
+    CHECK(contains("no text was entered"));
+    CHECK(contains("MiniOS has shut down."));
+    CHECK(run_line("delete a.txt") == MINIOS_OK);
+}
+
+/* All six modules in one session; the numbers were followed by hand. */
+static void test_everything_together(void)
+{
+    CHECK(run_script(
+        "run sample_program.asm\nrun io_wait.asm\nrun divide_by_zero.asm\n"
+        "run infinite_loop.asm\nrun Exercise 4\nexecute 2 40\nkill 104\n"
+        "create log.txt\nwrite log.txt done\nschedule rr\nstats\n") == MINIOS_OK);
+    CHECK(contains("[P101] 30\n"));
+    CHECK(contains("[P103] fault at line 4: division by zero"));
+    CHECK(contains("Programs: 2 completed, 1 faulted, 1 unfinished."));
+    CHECK(contains("0      4\n| P105 |\n"));
+    CHECK(contains("  READY               1\n"));
+    CHECK(contains("  TERMINATED          4\n"));
+    CHECK(contains("2 completed, 1 fault, 1 kill"));
+    CHECK(contains("  Clock               40 ticks (0 idle)\n"));
+    CHECK(contains("  Utilization         100.00%\n"));
+    CHECK(contains("  Interrupts: termination 3\n"));
+    CHECK(contains("  Interrupts: I/O         1\n"));
+    CHECK(contains("  Interrupts: software    4\n"));
+    CHECK(contains("  Stored              1 (5 bytes)\n"));
+    CHECK(run_line("stats") == MINIOS_OK); /* nothing has run: no division by 0 */
+    CHECK(contains("  Utilization         0.00%\n"));
+}
+
 int main(int argc, char **argv)
 {
     const char *dir = argc > 1 ? argv[1] : ".";
     snprintf(in_path, sizeof in_path, "%s/shell_in.tmp", dir);
     snprintf(out_path, sizeof out_path, "%s/shell_out.tmp", dir);
+
+    char storage[512];
+    snprintf(storage, sizeof storage, "%s/shell_storage", dir);
+    CHECK(fs_init(&files, storage) == MINIOS_OK);
+    delete_all_files();
 
     test_valid_commands();
     test_invalid_commands();
@@ -425,6 +524,10 @@ int main(int argc, char **argv)
     test_program_command_errors();
     test_memory_commands();
     test_memory_command_errors();
+    test_file_commands();
+    test_file_command_errors();
+    test_everything_together();
+    delete_all_files();
 
     remove(in_path);
     remove(out_path);

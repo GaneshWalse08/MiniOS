@@ -48,13 +48,13 @@ BUILD  := build/$(PLATFORM)-$(MODE)
 CFLAGS := $(CSTD) $(WARN) $(OPT) -Isrc
 BIN    := $(BUILD)/minios$(EXE)
 
-LIB_SRC := $(wildcard src/common/*.c src/kernel/*.c src/process/*.c \
+LIB_SRC := $(wildcard src/common/*.c src/filesystem/*.c src/kernel/*.c src/process/*.c \
                       src/cpu/*.c src/memory/*.c src/scheduler/*.c \
                       src/shell/*.c)
 LIB_OBJ := $(LIB_SRC:%.c=$(BUILD)/%.o)
 MAIN_OBJ := $(BUILD)/src/main.o
 TESTS    := test_utils test_parser test_process test_cpu test_memory \
-            test_execution test_scheduler test_shell
+            test_execution test_filesystem test_scheduler test_shell
 TEST_BIN := $(TESTS:%=$(BUILD)/tests/%$(EXE))
 TEST_OBJ := $(TESTS:%=$(BUILD)/tests/%.o)
 OBJ_DIRS := $(patsubst %/,%,$(sort $(dir $(LIB_OBJ) $(MAIN_OBJ) $(TEST_OBJ))))

@@ -8,6 +8,17 @@ bool util_is_blank(char c)
     return c == ' ' || c == '\t';
 }
 
+bool util_has_control_character(const char *text)
+{
+    for (; *text != '\0'; text++) {
+        /* unsigned: plain char may be signed, making UTF-8 bytes negative */
+        unsigned char c = (unsigned char)*text;
+        if ((c < 0x20 && c != '\t') || c == 0x7f)
+            return true;
+    }
+    return false;
+}
+
 MiniosStatus util_parse_int(const char *text, int min, int max, int *out)
 {
     /* strtol() skips leading whitespace, so check the first character here. */

@@ -9,18 +9,12 @@
  * that its output fits in ParsedLine.storage. */
 static ParseResult validate(const char *line)
 {
-    bool has_control = false;
     size_t length = 0;
-
-    for (; line[length] != '\0'; length++) {
-        if (length == MINIOS_MAX_LINE)
+    while (line[length] != '\0') {
+        if (length++ == MINIOS_MAX_LINE)
             return PARSE_TOO_LONG;
-        /* unsigned: plain char may be signed, making UTF-8 bytes negative */
-        unsigned char c = (unsigned char)line[length];
-        if ((c < 0x20 && c != '\t') || c == 0x7f)
-            has_control = true;
     }
-    return has_control ? PARSE_CONTROL_CHAR : PARSE_OK;
+    return util_has_control_character(line) ? PARSE_CONTROL_CHAR : PARSE_OK;
 }
 
 /*

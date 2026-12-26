@@ -15,6 +15,9 @@
 /* Directory holding assembly programs, relative to where MiniOS is started. */
 #define MINIOS_PROGRAM_DIR "programs"
 
+/* Host directory for MiniOS files, relative to where MiniOS is started. */
+#define MINIOS_STORAGE_DIR "storage"
+
 /* Command lines remembered by `history`; older ones are overwritten. */
 #define MINIOS_HISTORY_SIZE 50
 

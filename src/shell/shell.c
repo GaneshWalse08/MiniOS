@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "common/utils.h"
 #include "shell/commands.h"
 #include "shell/parser.h"
 
@@ -14,13 +15,14 @@ typedef enum ReadResult {
     READ_ERROR
 } ReadResult;
 
-Shell *shell_create(Kernel *kernel, FILE *in, FILE *out)
+Shell *shell_create(Kernel *kernel, const FileSystem *files, FILE *in, FILE *out)
 {
     /* On the heap because the history makes this struct about 50 KB. */
     Shell *shell = calloc(1, sizeof *shell);
     if (shell == NULL)
         return NULL;
     shell->kernel = kernel;
+    shell->files = files;
     shell->in = in;
     shell->out = out;
     shell->running = true;
@@ -87,6 +89,35 @@ static ReadResult read_line(FILE *in, char *buffer)
         length--;
     buffer[length] = '\0';
     return result;
+}
+
+MiniosStatus shell_ask_line(Shell *shell, const char *question,
+                            char answer[MINIOS_MAX_LINE + 1])
+{
+    fputs(question, shell->out);
+    if (fflush(shell->out) != 0)
+        return MINIOS_ERR_IO;
+
+    ReadResult result = read_line(shell->in, answer);
+    if (result == READ_LINE && util_has_control_character(answer))
+        result = READ_NUL_BYTE; /* refused for the same reason */
+    switch (result) {
+    case READ_LINE:
+        return MINIOS_OK;
+    case READ_TOO_LONG:
+        fprintf(shell->out, "Error: the text is too long (limit: %d characters).\n",
+                MINIOS_MAX_LINE);
+        return MINIOS_ERR_INVALID;
+    case READ_NUL_BYTE:
+        fputs("Error: the text contains a control character.\n", shell->out);
+        return MINIOS_ERR_INVALID;
+    case READ_END:
+        fputs("\nError: no text was entered.\n", shell->out);
+        return MINIOS_ERR_INVALID;
+    case READ_ERROR:
+        break;
+    }
+    return MINIOS_ERR_IO;
 }
 
 static MiniosStatus dispatch(Shell *shell, const ParsedLine *parsed)

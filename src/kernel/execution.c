@@ -73,6 +73,11 @@ static MiniosStatus dispatch(Kernel *kernel)
         kernel->context_switches++;
     kernel->last_pid = next->pid;
 
+    if (!next->started) {
+        next->started = true;
+        next->first_run = kernel->clock_ticks;
+    }
+
     cpu_load_context(&kernel->cpu, &next->context);
     kernel->cpu.state = CPU_BUSY;
     kernel->current = next;
@@ -153,6 +158,7 @@ static MiniosStatus handle_software(Execution *ex, const Interrupt *interrupt)
     }
 
     pcb->wake_time = kernel->clock_ticks + (uint64_t)value;
+    pcb->io_time += (uint64_t)value;
     eventlog_add(&kernel->log, kernel->clock_ticks,
                  "software interrupt: P%d waits %d ticks for I/O", pcb->pid, value);
     return release_cpu(kernel, PROCESS_WAITING);

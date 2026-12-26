@@ -1,12 +1,15 @@
 #include "shell/commands.h"
 
 #include <inttypes.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "common/platform.h"
 #include "common/utils.h"
+#include "kernel/statistics.h"
 #include "process/process.h"
 #include "shell/cpu_commands.h"
+#include "shell/file_commands.h"
 #include "shell/memory_commands.h"
 #include "shell/process_commands.h"
 #include "shell/schedule_commands.h"
@@ -14,6 +17,7 @@
 static MiniosStatus cmd_help(Shell *shell, int argc, char *const argv[]);
 static MiniosStatus cmd_version(Shell *shell, int argc, char *const argv[]);
 static MiniosStatus cmd_status(Shell *shell, int argc, char *const argv[]);
+static MiniosStatus cmd_stats(Shell *shell, int argc, char *const argv[]);
 static MiniosStatus cmd_history(Shell *shell, int argc, char *const argv[]);
 static MiniosStatus cmd_clear(Shell *shell, int argc, char *const argv[]);
 static MiniosStatus cmd_exit(Shell *shell, int argc, char *const argv[]);
@@ -70,6 +74,24 @@ static const CommandSpec command_table[] = {
     { "replacement", "replacement <frames> <pages>", "Compare FIFO, LRU and Optimal",
       "Pages are separated by commas: replacement 3 7,0,1,2,0,3\n",
       2, 2, cmd_replacement },
+    { "files", "files", "List files",
+      NULL, 0, 0, cmd_files },
+    { "file", "file <name>", "Display file details",
+      NULL, 1, 1, cmd_file },
+    { "create", "create <name>", "Create an empty file",
+      NULL, 1, 1, cmd_create },
+    { "read", "read <name>", "Display the contents of a file",
+      NULL, 1, 1, cmd_read },
+    { "write", "write <name> [text]", "Replace the contents of a file",
+      "Put text with spaces in quotes. Without text, MiniOS asks for a line.\n",
+      1, 2, cmd_write },
+    { "append", "append <name> [text]", "Add a line to a file",
+      "Put text with spaces in quotes. Without text, MiniOS asks for a line.\n",
+      1, 2, cmd_append },
+    { "delete", "delete <name>", "Delete a file",
+      NULL, 1, 1, cmd_delete },
+    { "stats", "stats", "Display system statistics",
+      NULL, 0, 0, cmd_stats },
     { "history", "history [count]", "Display recent commands",
       NULL, 0, 1, cmd_history },
     { "clear", "clear", "Clear the screen",
@@ -130,6 +152,57 @@ static MiniosStatus cmd_status(Shell *shell, int argc, char *const argv[])
     fprintf(shell->out, "Processes:      %zu active, %zu terminated\n", active,
             processes->count - active);
     fprintf(shell->out, "Commands run:   %" PRIu64 "\n", shell->commands_run);
+    return MINIOS_OK;
+}
+
+static MiniosStatus cmd_stats(Shell *shell, int argc, char *const argv[])
+{
+    (void)argc;
+    (void)argv;
+    const Kernel *kernel = shell->kernel;
+    const MmuStats *memory = &kernel->mmu.stats;
+    FILE *out = shell->out;
+    SystemStats stats;
+    statistics_collect(kernel, &stats);
+
+    fputs("Processes in the table\n", out);
+    for (int state = PROCESS_READY; state <= PROCESS_TERMINATED; state++)
+        fprintf(out, "  %-19s %d\n", pcb_state_name((ProcessState)state),
+                stats.by_state[state]);
+    fprintf(out, "  Ended by            %d completed, %d fault, %d kill\n",
+            stats.completed, stats.faulted, stats.killed);
+
+    fputs("Completed programs (averages)\n", out);
+    fprintf(out, "  Turnaround time     %.2f ticks\n", stats.average_turnaround);
+    fprintf(out, "  Waiting time        %.2f ticks\n", stats.average_waiting);
+    fprintf(out, "  Response time       %.2f ticks\n", stats.average_response);
+
+    fputs("CPU\n", out);
+    fprintf(out, "  Clock               %" PRIu64 " ticks (%" PRIu64 " idle)\n",
+            kernel->clock_ticks, kernel->idle_ticks);
+    fprintf(out, "  Utilization         %.2f%%\n", stats.cpu_utilization);
+    fprintf(out, "  Context switches    %" PRIu64 "\n", kernel->context_switches);
+    for (int i = 0; i < INTERRUPT_TYPE_COUNT; i++)
+        fprintf(out, "  Interrupts: %-11s %" PRIu64 "\n", interrupt_name((InterruptType)i),
+                kernel->interrupt_counts[i]);
+
+    fputs("Memory\n", out);
+    fprintf(out, "  Accesses            %" PRIu64 "\n", memory->accesses);
+    fprintf(out, "  Page faults         %" PRIu64 "\n", memory->faults);
+    fprintf(out, "  Replacements        %" PRIu64 "\n", memory->replacements);
+
+    FileInfo *files = NULL;
+    size_t count = 0;
+    MiniosStatus status = fs_list(shell->files, &files, &count);
+    if (status != MINIOS_OK) {
+        fprintf(out, "Error: cannot list files: %s.\n", minios_status_text(status));
+        return status;
+    }
+    size_t bytes = 0;
+    for (size_t i = 0; i < count; i++)
+        bytes += files[i].size;
+    free(files);
+    fprintf(out, "Files\n  Stored              %zu (%zu bytes)\n", count, bytes);
     return MINIOS_OK;
 }
 

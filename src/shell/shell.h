@@ -15,6 +15,7 @@
 
 #include "common/constants.h"
 #include "common/status.h"
+#include "filesystem/filesystem.h"
 #include "kernel/kernel.h"
 
 /* Ring buffer of recent command lines. */
@@ -25,6 +26,7 @@ typedef struct ShellHistory {
 
 typedef struct Shell {
     Kernel *kernel; /* borrowed: the caller keeps ownership */
+    const FileSystem *files; /* borrowed */
     FILE *in;       /* borrowed */
     FILE *out;      /* borrowed */
     bool running;   /* cleared by the exit command */
@@ -33,7 +35,7 @@ typedef struct Shell {
 } Shell;
 
 /* Allocate a shell. Returns NULL if out of memory. */
-Shell *shell_create(Kernel *kernel, FILE *in, FILE *out);
+Shell *shell_create(Kernel *kernel, const FileSystem *files, FILE *in, FILE *out);
 
 /* Free a shell; NULL is allowed. Does not close streams or touch the kernel. */
 void shell_destroy(Shell *shell);
@@ -47,6 +49,14 @@ MiniosStatus shell_run(Shell *shell);
 
 /* Parse and execute one line. Problems are reported on shell->out. */
 MiniosStatus shell_execute_line(Shell *shell, const char *line);
+
+/*
+ * Print a question and read one line of text as the answer. On failure, print
+ * the reason and return INVALID (too long, control characters, or no input) or
+ * IO.
+ */
+MiniosStatus shell_ask_line(Shell *shell, const char *question,
+                            char answer[MINIOS_MAX_LINE + 1]);
 
 /* Number of lines currently remembered (at most MINIOS_HISTORY_SIZE). */
 size_t shell_history_count(const Shell *shell);
